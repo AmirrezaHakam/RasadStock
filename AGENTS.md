@@ -25,6 +25,8 @@ Pilot Persian RTL inventory and shift warehouse-dispatch platform (Android + Web
 - Normalize Persian (`۰-۹`) and Arabic (`٠-٩`) digits to ASCII `0-9` before numeric parsing in `commonMain`.
 - Convert UTC timestamps to Jalali (Shamsi) dates via pure Kotlin in `commonMain`.
 - Prefix generated CSV exports with `\uFEFF` (UTF-8 BOM).
+- NEVER create or modify `.kt`, `.sql`, or `.md` files using PowerShell (`Set-Content`, `Out-File`, redirection) or `bash`. ALWAYS use native `write`/`edit` tools so files stay clean UTF-8 without BOM and Persian literals are never corrupted.
+- NEVER weaken or delete failing test assertions (e.g. replacing `assertEquals` with `isNotBlank()`). Fix the production code instead.
 
 ## Verification Gates
 

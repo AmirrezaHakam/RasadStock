@@ -1,6 +1,81 @@
+import java.io.File
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+private val CONFIG_KEYS = listOf(
+    "SUPABASE_URL",
+    "SUPABASE_ANON_KEY",
+    "DEMO_SUPERVISOR_EMAIL",
+    "DEMO_SUPERVISOR_PASSWORD",
+    "DEMO_MANAGER_EMAIL",
+    "DEMO_MANAGER_PASSWORD",
+)
+
+val localEnvFile = rootProject.layout.projectDirectory.file(".env.local")
+val supabaseConfigDir = layout.buildDirectory.dir("generated/supabaseConfig/commonMain/kotlin")
+
+val generateSupabaseConfig = tasks.register("generateSupabaseConfig") {
+    val envPath = localEnvFile.asFile
+    val outputPath = supabaseConfigDir.get().asFile.absolutePath
+    val packagePath = "org/example/project/config"
+    val keys = CONFIG_KEYS.toList()
+    val fallback = keys.associateWith { providers.environmentVariable(it).orElse("").get() }
+
+    if (envPath.exists()) {
+        inputs.file(envPath)
+    }
+    fallback.forEach { (key, value) -> inputs.property(key, value) }
+    outputs.dir(outputPath)
+
+    doLast {
+        val values = mutableMapOf<String, String>()
+        if (envPath.exists()) {
+            envPath.readLines().forEach { rawLine ->
+                val line = rawLine.trim()
+                if (line.isEmpty() || line.startsWith("#")) return@forEach
+                val separator = line.indexOf('=')
+                if (separator <= 0) return@forEach
+                val key = line.substring(0, separator).trim()
+                val value = line.substring(separator + 1).trim().trim('"', '\'')
+                values[key] = value
+            }
+        }
+
+        fun valueOf(key: String): String =
+            values[key]?.takeIf { it.isNotBlank() }
+                ?: fallback[key]?.takeIf { it.isNotBlank() }
+                ?: ""
+
+        fun kotlinString(value: String): String = buildString {
+            append('"')
+            value.forEach { char ->
+                when (char) {
+                    '\\' -> append("\\\\")
+                    '"' -> append("\\\"")
+                    '$' -> append("\\$")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> append(char)
+                }
+            }
+            append('"')
+        }
+
+        val targetDir = File(outputPath).resolve(packagePath)
+        targetDir.mkdirs()
+        val body = buildString {
+            appendLine("package org.example.project.config")
+            appendLine()
+            appendLine("object AppBuildConfig {")
+            keys.forEach { key ->
+                appendLine("    const val $key: String = ${kotlinString(valueOf(key))}")
+            }
+            appendLine("}")
+        }
+        targetDir.resolve("AppBuildConfig.kt").writeText(body)
+    }
+}
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
     alias(libs.plugins.androidMultiplatformLibrary)
@@ -43,6 +118,9 @@ kotlin {
         }
     }
     sourceSets {
+        commonMain {
+            kotlin.srcDir(generateSupabaseConfig)
+        }
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.compose.uiTooling)
@@ -66,6 +144,7 @@ kotlin {
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
         }
         jsMain.dependencies {
             implementation(libs.wrappers.browser)

@@ -1,0 +1,49 @@
+﻿package org.example.project.domain.model
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class MovementType {
+    @SerialName("WITHDRAWAL")
+    WITHDRAWAL,
+
+    @SerialName("RESTOCK")
+    RESTOCK,
+
+    @SerialName("AUDIT")
+    AUDIT,
+}
+
+@Serializable
+data class DispatchDraftLine(
+    val itemId: String,
+    val itemName: String,
+    val baseUnit: String,
+    val quantityBase: Double,
+    val displaySummary: String,
+)
+
+@Serializable
+data class StockMovementRecord(
+    val id: String,
+    @SerialName("item_id") val itemId: String,
+    @SerialName("item_name") val itemName: String = "",
+    @SerialName("dispatch_id") val dispatchId: String? = null,
+    @SerialName("delta_base") val deltaBase: Double,
+    @SerialName("movement_type") val movementType: MovementType,
+    @SerialName("reported_by") val reportedBy: String,
+    val note: String? = null,
+    @SerialName("created_at") val createdAtIso: String? = null,
+)
+
+@Serializable
+data class ShiftDispatchRecord(
+    val id: String,
+    @SerialName("shift_label") val shiftLabel: String,
+    @SerialName("submitted_by") val submittedBy: String,
+    @SerialName("submitted_by_name") val submittedByName: String = "",
+    val note: String? = null,
+    @SerialName("submitted_at") val submittedAtIso: String? = null,
+    val lines: List<StockMovementRecord> = emptyList(),
+)

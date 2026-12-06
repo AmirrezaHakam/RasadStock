@@ -1,0 +1,67 @@
+﻿package org.example.project.domain.util
+
+import org.example.project.domain.model.ReorderSummaryItem
+import org.example.project.domain.model.StockStatus
+
+private const val UTF8_BOM = "\uFEFF"
+
+private val CSV_HEADER = listOf(
+    "نام کالا",
+    "دسته‌بندی",
+    "واحد پایه",
+    "موجودی فعلی",
+    "مصرف روزانه",
+    "روزهای باقی‌مانده",
+    "پیشنهاد سفارش دو هفته‌ای",
+    "وضعیت",
+)
+
+fun buildOrderCsv(rows: List<ReorderSummaryItem>): String = buildString {
+    append(UTF8_BOM)
+    append(CSV_HEADER.joinToString(",") { escapeCsv(it) })
+    append("\r\n")
+    rows.forEach { row ->
+        append(
+            listOf(
+                escapeCsv(row.name),
+                escapeCsv(row.category),
+                escapeCsv(row.baseUnit),
+                formatQuantity(row.currentStock),
+                formatQuantity(row.avgDailyBurn),
+                row.estDaysRemaining?.let { formatQuantity(it) } ?: "",
+                formatQuantity(row.suggestedBiweeklyOrder),
+                escapeCsv(row.stockStatus.toPersianLabel()),
+            ).joinToString(","),
+        )
+        append("\r\n")
+    }
+}
+
+fun buildOrderTextSummary(rows: List<ReorderSummaryItem>, title: String = "سفارش انبار شعبه"): String = buildString {
+    appendLine(title)
+    if (rows.isEmpty()) {
+        append("موردی برای سفارش وجود ندارد.")
+        return@buildString
+    }
+    rows.forEachIndexed { index, row ->
+        val days = row.estDaysRemaining?.let { formatQuantity(it) } ?: "-"
+        append("${index + 1}. ${row.name} | موجودی: ${formatQuantity(row.currentStock)} ${row.baseUnit}")
+        append(" | مصرف روزانه: ${formatQuantity(row.avgDailyBurn)}")
+        append(" | روز باقی‌مانده: $days")
+        append(" | پیشنهاد سفارش: ${formatQuantity(row.suggestedBiweeklyOrder)} ${row.baseUnit}")
+        append(" | وضعیت: ${row.stockStatus.toPersianLabel()}")
+        if (index < rows.lastIndex) appendLine()
+    }
+}
+
+fun StockStatus.toPersianLabel(): String = when (this) {
+    StockStatus.CRITICAL -> "بحرانی"
+    StockStatus.LOW -> "کم"
+    StockStatus.HEALTHY -> "سالم"
+}
+
+internal fun escapeCsv(value: String): String {
+    val needsQuoting = value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
+    val escaped = value.replace("\"", "\"\"")
+    return if (needsQuoting) "\"$escaped\"" else escaped
+}

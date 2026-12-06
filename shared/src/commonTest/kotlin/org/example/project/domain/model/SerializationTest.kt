@@ -1,0 +1,93 @@
+﻿package org.example.project.domain.model
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+class SerializationTest {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun reorderSummaryMatchesViewShape() {
+        val decoded = json.decodeFromString(
+            ReorderSummaryItem.serializer(),
+            """
+            {
+              "item_id": "9b2c1d3e-0000-0000-0000-000000000001",
+              "name": "شیر پرچرب",
+              "category": "لبنیات",
+              "base_unit": "میلی‌لیتر",
+              "safety_stock_base": 5000,
+              "current_stock": 12000.5,
+              "avg_daily_burn": 900.25,
+              "est_days_remaining": 13.3,
+              "suggested_biweekly_order": 12554,
+              "stock_status": "LOW"
+            }
+            """.trimIndent(),
+        )
+
+        assertEquals("شیر پرچرب", decoded.name)
+        assertEquals(StockStatus.LOW, decoded.stockStatus)
+        assertEquals(13.3, decoded.estDaysRemaining)
+    }
+
+    @Test
+    fun catalogAndPresetUseSnakeCaseKeys() {
+        val encoded = json.encodeToString(
+            CatalogItem(
+                id = "item-1",
+                name = "دانه قهوه",
+                category = "قهوه",
+                baseUnit = "گرم",
+                safetyStockBase = 1000.0,
+                presets = listOf(UnitPreset("p1", "item-1", "بسته", 1000.0, 1)),
+            ),
+        )
+
+        assertTrue(encoded.contains("\"base_unit\""))
+        assertTrue(encoded.contains("\"safety_stock_base\""))
+        assertTrue(encoded.contains("\"presets\""))
+    }
+
+    @Test
+    fun movementAndDispatchDecodeSnakeCase() {
+        val movement = json.decodeFromString(
+            StockMovementRecord.serializer(),
+            """
+            {
+              "id": "m1",
+              "item_id": "item-1",
+              "item_name": "شیر",
+              "dispatch_id": "d1",
+              "delta_base": -2000,
+              "movement_type": "WITHDRAWAL",
+              "reported_by": "u1",
+              "note": "بار",
+              "created_at": "2024-03-19T20:30:00Z"
+            }
+            """.trimIndent(),
+        )
+        val dispatch = json.decodeFromString(
+            ShiftDispatchRecord.serializer(),
+            """
+            {
+              "id": "d1",
+              "shift_label": "شیفت صبح",
+              "submitted_by": "u1",
+              "submitted_by_name": "انباردار",
+              "submitted_at": "2024-03-19T20:30:00Z",
+              "lines": []
+            }
+            """.trimIndent(),
+        )
+
+        assertEquals(MovementType.WITHDRAWAL, movement.movementType)
+        assertEquals(-2000.0, movement.deltaBase)
+        assertEquals("d1", dispatch.id)
+        assertEquals("شیفت صبح", dispatch.shiftLabel)
+    }
+}
