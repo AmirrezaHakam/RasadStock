@@ -20,7 +20,7 @@ fun vazirmatnFamily(): FontFamily = FontFamily(
 ```
 
 - Import `org.jetbrains.compose.resources.Font` (composable) — do not use `androidx.compose.ui.text.font.Font(resId)` or Android `R.font`.
-- Use the generated `velenjakwarehouse.shared.generated.resources.Res` accessors; never hardcode asset paths.
+- Use the generated `org.example.project.generated.resources.Res` accessors; never hardcode asset paths.
 - Apply the family to `MaterialTheme` typography; do not leave any text style on the default font.
 - Font files live only in `shared/src/commonMain/composeResources/font/`; they must be bundled on both Android and wasmJs.
 
@@ -35,6 +35,11 @@ CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { ..
 - Do not override `LocalLayoutDirection` per-screen; RTL is global.
 - Use `Icons.AutoMirrored.*` (for example `Icons.AutoMirrored.Filled.ArrowBack`) for all directional icons. Plain `Icons.Filled.ArrowBack` / `ArrowForward` are forbidden.
 - Prefer start/end padding and alignment instead of left/right.
+
+## Color palette
+
+- Never hardcode arbitrary hex colors in UI screens; always use `MaterialTheme.colorScheme.*` and `AppThemeTokens.statusColors` from `org.example.project.theme`.
+- Keep `Timberwolf` (`#DAD7CD`) as screen background, `WarmPaper` (`surface`) for cards, `HunterGreen` (`primary`) for main actions, `FernGreen` (`secondary`) for secondary accents, `Sage` (`outline`/`tertiary`) for borders/chips, and `PineForest` (`onSurface`/`onBackground`) for primary text.
 
 ## Digit normalization
 

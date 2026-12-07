@@ -2,7 +2,7 @@
 
 ## Project Goal
 
-Pilot Persian RTL inventory and shift warehouse-dispatch platform (Android + Web `wasmJs` via KMP/Compose Multiplatform, backed by Supabase Free Tier).
+RasadStock (رصد انبار) — pilot Persian RTL inventory and shift warehouse-dispatch platform (Android + Web `wasmJs` via KMP/Compose Multiplatform, backed by Supabase Free Tier).
 
 ## Module Layout
 

@@ -57,6 +57,7 @@ import org.example.project.domain.util.formatJalaliDateTime
 import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.util.toPersianDigits
 import org.example.project.platform.exportCsvFile
+import org.example.project.theme.AppThemeTokens
 import org.example.project.ui.state.StockStatusFilter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -159,6 +160,7 @@ private fun StockHealthTab(
 ) {
     var adjustmentTarget by remember { mutableStateOf<ReorderSummaryItem?>(null) }
     val counts = stockCounts(summary)
+    val statusColors = AppThemeTokens.statusColors
     val filtered = when (statusFilter.status) {
         null -> summary
         else -> summary.filter { it.stockStatus == statusFilter.status }
@@ -171,9 +173,9 @@ private fun StockHealthTab(
         item { Spacer(Modifier.height(8.dp)) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                KpiCard("بحرانی", counts.first, Modifier.weight(1f), MaterialTheme.colorScheme.errorContainer)
-                KpiCard("کم", counts.second, Modifier.weight(1f), MaterialTheme.colorScheme.tertiaryContainer)
-                KpiCard("سالم", counts.third, Modifier.weight(1f), MaterialTheme.colorScheme.secondaryContainer)
+                KpiCard("بحرانی", counts.first, Modifier.weight(1f), statusColors.criticalContainer, statusColors.criticalContent)
+                KpiCard("کم", counts.second, Modifier.weight(1f), statusColors.lowContainer, statusColors.lowContent)
+                KpiCard("سالم", counts.third, Modifier.weight(1f), statusColors.healthyContainer, statusColors.healthyContent)
             }
         }
         item {
@@ -211,8 +213,14 @@ private fun StockHealthTab(
 }
 
 @Composable
-private fun KpiCard(title: String, count: Int, modifier: Modifier = Modifier, containerColor: androidx.compose.ui.graphics.Color) {
-    Card(modifier = modifier, colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = containerColor)) {
+private fun KpiCard(
+    title: String,
+    count: Int,
+    modifier: Modifier = Modifier,
+    containerColor: androidx.compose.ui.graphics.Color,
+    contentColor: androidx.compose.ui.graphics.Color,
+) {
+    Card(modifier = modifier, colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = containerColor, contentColor = contentColor)) {
         Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(toPersianDigits(count.toString()), style = MaterialTheme.typography.headlineMedium)
             Text(title, style = MaterialTheme.typography.bodyMedium)
@@ -222,10 +230,11 @@ private fun KpiCard(title: String, count: Int, modifier: Modifier = Modifier, co
 
 @Composable
 private fun StockItemCard(item: ReorderSummaryItem, onAdjust: () -> Unit) {
+    val statusColors = AppThemeTokens.statusColors
     val statusColor = when (item.stockStatus) {
-        StockStatus.CRITICAL -> MaterialTheme.colorScheme.error
-        StockStatus.LOW -> MaterialTheme.colorScheme.tertiary
-        StockStatus.HEALTHY -> MaterialTheme.colorScheme.primary
+        StockStatus.CRITICAL -> statusColors.criticalContent
+        StockStatus.LOW -> statusColors.lowContent
+        StockStatus.HEALTHY -> statusColors.healthyContent
     }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

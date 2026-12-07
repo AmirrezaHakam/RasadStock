@@ -1,3 +1,5 @@
+# RasadStock (رصد انبار)
+
 This is a Kotlin Multiplatform project targeting Android, Web.
 
 * [/shared](./shared/src) is for code that will be shared across your Compose Multiplatform applications.

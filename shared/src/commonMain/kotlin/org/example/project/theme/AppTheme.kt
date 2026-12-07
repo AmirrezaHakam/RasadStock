@@ -10,10 +10,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import org.jetbrains.compose.resources.Font
-import velenjakwarehouse.shared.generated.resources.Res
-import velenjakwarehouse.shared.generated.resources.vazirmatn_bold
-import velenjakwarehouse.shared.generated.resources.vazirmatn_medium
-import velenjakwarehouse.shared.generated.resources.vazirmatn_regular
+import org.example.project.generated.resources.Res
+import org.example.project.generated.resources.vazirmatn_bold
+import org.example.project.generated.resources.vazirmatn_medium
+import org.example.project.generated.resources.vazirmatn_regular
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
@@ -23,12 +23,22 @@ fun AppTheme(content: @Composable () -> Unit) {
         Font(Res.font.vazirmatn_bold, FontWeight.Bold),
     )
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+    CompositionLocalProvider(
+        LocalLayoutDirection provides LayoutDirection.Rtl,
+        LocalAppStatusColors provides DefaultAppStatusColors,
+    ) {
         MaterialTheme(
+            colorScheme = AppLightColorScheme,
             typography = vazirmatnTypography(vazirmatn),
             content = content,
         )
     }
+}
+
+object AppThemeTokens {
+    val statusColors: AppStatusColors
+        @Composable
+        get() = LocalAppStatusColors.current
 }
 
 private fun vazirmatnTypography(fontFamily: FontFamily): Typography {

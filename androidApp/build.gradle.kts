@@ -28,7 +28,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "org.example.project"
+        applicationId = "com.rasadstock.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1

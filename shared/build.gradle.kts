@@ -84,6 +84,10 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
 }
 
+compose.resources {
+    packageOfResClass = "org.example.project.generated.resources"
+}
+
 kotlin {
     js {
         browser()

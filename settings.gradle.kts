@@ -1,4 +1,4 @@
-rootProject.name = "VelenjakWarehouse"
+rootProject.name = "RasadStock"
 
 pluginManagement {
     repositories {
