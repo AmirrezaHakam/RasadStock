@@ -1,5 +1,8 @@
 package org.example.project.ui.screen
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,11 +13,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,12 +60,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.util.parsePositiveNumber
 import org.example.project.domain.util.toPersianDigits
+import org.example.project.theme.AppThemeTokens
 import org.example.project.ui.components.AppIcons
 import org.example.project.ui.components.AppTopBar
 import org.example.project.ui.components.InlineFeedbackBanner
@@ -100,6 +108,7 @@ fun SupervisorDispatchScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             AppTopBar(
                 roleLabel = "مسئول شیفت",
@@ -141,6 +150,7 @@ fun SupervisorDispatchScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
+                            .navigationBarsPadding()
                             .padding(horizontal = 24.dp, vertical = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
                     ) {
@@ -160,6 +170,7 @@ fun SupervisorDispatchScreen(
                             onCategoryChange = onCategoryChange,
                             onAddPreset = onAddPreset,
                             onAddCustom = onAddCustom,
+                            onRemoveDraftLine = onRemoveDraftLine,
                         )
 
                         // End/Left column (~36%): Sticky live dispatch draft receipt
@@ -204,6 +215,7 @@ fun SupervisorDispatchScreen(
                             onCategoryChange = onCategoryChange,
                             onAddPreset = onAddPreset,
                             onAddCustom = onAddCustom,
+                            onRemoveDraftLine = onRemoveDraftLine,
                         )
 
                         MobileStickyDraftBar(
@@ -256,15 +268,17 @@ private fun CatalogWorkspaceColumn(
     onCategoryChange: (String?) -> Unit,
     onAddPreset: (CatalogItem, UnitPreset) -> Unit,
     onAddCustom: (CatalogItem, String) -> Unit,
+    onRemoveDraftLine: (String) -> Unit,
 ) {
     val chunkedCatalog = remember(catalog) { catalog.chunked(2) }
+    val draftLinesByItemId = remember(draft.draftLines) { draft.draftLines.associateBy { it.itemId } }
 
     LazyColumn(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(
             top = if (isWide) 0.dp else 12.dp,
-            bottom = if (isWide) 16.dp else 96.dp,
+            bottom = if (isWide) 16.dp else 112.dp,
         ),
     ) {
         item {
@@ -389,6 +403,7 @@ private fun CatalogWorkspaceColumn(
                     rowItems.forEach { item ->
                         CatalogItemCard(
                             item = item,
+                            draftLine = draftLinesByItemId[item.id],
                             customValue = customInputs[item.id] ?: "",
                             onCustomValueChange = { customInputs[item.id] = it },
                             onAddPreset = { preset -> onAddPreset(item, preset) },
@@ -399,6 +414,7 @@ private fun CatalogWorkspaceColumn(
                                     customInputs[item.id] = ""
                                 }
                             },
+                            onRemoveFromDraft = { onRemoveDraftLine(item.id) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -411,6 +427,7 @@ private fun CatalogWorkspaceColumn(
             items(catalog, key = { it.id }) { item ->
                 CatalogItemCard(
                     item = item,
+                    draftLine = draftLinesByItemId[item.id],
                     customValue = customInputs[item.id] ?: "",
                     onCustomValueChange = { customInputs[item.id] = it },
                     onAddPreset = { preset -> onAddPreset(item, preset) },
@@ -421,6 +438,7 @@ private fun CatalogWorkspaceColumn(
                             customInputs[item.id] = ""
                         }
                     },
+                    onRemoveFromDraft = { onRemoveDraftLine(item.id) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -500,12 +518,26 @@ private fun CategoryFilterChip(
 @Composable
 private fun CatalogItemCard(
     item: CatalogItem,
+    draftLine: DispatchDraftLine?,
     customValue: String,
     onCustomValueChange: (String) -> Unit,
     onAddPreset: (UnitPreset) -> Unit,
     onAddCustom: () -> Unit,
+    onRemoveFromDraft: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val statusColors = AppThemeTokens.statusColors
+    var feedbackTick by remember(item.id) { mutableStateOf(0) }
+    var showAddedFeedback by remember(item.id) { mutableStateOf(false) }
+
+    LaunchedEffect(feedbackTick) {
+        if (feedbackTick > 0) {
+            showAddedFeedback = true
+            delay(1500.milliseconds)
+            showAddedFeedback = false
+        }
+    }
+
     RasadCard(
         modifier = modifier,
         contentPadding = PaddingValues(16.dp),
@@ -517,18 +549,94 @@ private fun CatalogItemCard(
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    AnimatedVisibility(
+                        visible = showAddedFeedback,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = statusColors.healthyContent,
+                            contentColor = Color.White,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = "اضافه شد",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
                 Text(
                     text = "واحد پایه: ${item.baseUnit}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (draftLine != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = statusColors.healthyContainer,
+                            contentColor = statusColors.healthyContent,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                        ) {
+                            Text(
+                                text = "در رسید: ${toPersianDigits(formatQuantity(draftLine.quantityBase))} ${item.baseUnit}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+
+                        Surface(
+                            onClick = {
+                                showAddedFeedback = false
+                                onRemoveFromDraft()
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                            contentColor = MaterialTheme.colorScheme.error,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
+                        ) {
+                            Box(
+                                modifier = Modifier.size(32.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Delete,
+                                    contentDescription = "حذف از رسید",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
             Spacer(Modifier.width(8.dp))
             Surface(
@@ -552,7 +660,10 @@ private fun CatalogItemCard(
             ) {
                 item.presets.forEach { preset ->
                     Surface(
-                        onClick = { onAddPreset(preset) },
+                        onClick = {
+                            feedbackTick++
+                            onAddPreset(preset)
+                        },
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                         contentColor = MaterialTheme.colorScheme.primary,
@@ -610,7 +721,12 @@ private fun CatalogItemCard(
             )
 
             Surface(
-                onClick = onAddCustom,
+                onClick = {
+                    if (parsePositiveNumber(customValue) != null) {
+                        feedbackTick++
+                    }
+                    onAddCustom()
+                },
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -814,6 +930,7 @@ private fun MobileStickyDraftBar(
     onOpenDraft: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val statusColors = AppThemeTokens.statusColors
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
@@ -823,17 +940,34 @@ private fun MobileStickyDraftBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = if (lineCount == 0) "حواله فعلی خالی است" else "رسید حواله: ${toPersianDigits(lineCount.toString())} قلم",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (lineCount == 0) {
+                    Text(
+                        text = "حواله فعلی خالی است",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = statusColors.healthyContainer,
+                        contentColor = statusColors.healthyContent,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                    ) {
+                        Text(
+                            text = "${toPersianDigits(lineCount.toString())} قلم در رسید",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                }
                 Text(
                     text = shiftLabel,
                     style = MaterialTheme.typography.bodySmall,
@@ -851,13 +985,24 @@ private fun MobileStickyDraftBar(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Text(
-                    text = if (lineCount > 0) {
-                        "بررسی و ثبت (${toPersianDigits(lineCount.toString())})"
-                    } else {
-                        "مشاهده رسید"
-                    },
+                    text = "مشاهده رسید",
                     style = MaterialTheme.typography.labelLarge,
                 )
+                if (lineCount > 0) {
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.White.copy(alpha = 0.22f),
+                        contentColor = Color.White,
+                    ) {
+                        Text(
+                            text = toPersianDigits(lineCount.toString()),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
         }
     }

@@ -29,8 +29,7 @@ fun App(
                     isLoading = auth == AuthState.Loading,
                     errorMessage = state.errorMessage,
                     onDemoSupervisor = viewModel::signInDemoSupervisor,
-                    onDemoManager = viewModel::signInDemoManager,
-                    onManualSignIn = viewModel::signIn,
+                    onManagerSignIn = viewModel::signIn,
                 )
             }
 

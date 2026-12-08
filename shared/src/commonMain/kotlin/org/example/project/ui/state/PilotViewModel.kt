@@ -47,10 +47,6 @@ class PilotViewModel(
         signIn(AppBuildConfig.DEMO_SUPERVISOR_EMAIL, AppBuildConfig.DEMO_SUPERVISOR_PASSWORD)
     }
 
-    fun signInDemoManager() {
-        signIn(AppBuildConfig.DEMO_MANAGER_EMAIL, AppBuildConfig.DEMO_MANAGER_PASSWORD)
-    }
-
     fun signIn(email: String, password: String) {
         if (email.isBlank() || password.isBlank()) {
             _uiState.update { it.copy(errorMessage = "ایمیل و رمز عبور را وارد کنید.") }
@@ -124,6 +120,7 @@ class PilotViewModel(
     }
 
     fun setShiftLabel(label: String) {
+        if (label !in SupervisorDraftState.SHIFT_OPTIONS) return
         _uiState.update { it.copy(supervisorDraft = it.supervisorDraft.copy(shiftLabel = label)) }
     }
 

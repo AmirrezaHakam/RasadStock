@@ -30,7 +30,7 @@ data class SupervisorDraftState(
     val lastSubmittedDispatchId: String? = null,
 ) {
     companion object {
-        val SHIFT_OPTIONS = listOf("شیفت صبح", "شیفت عصر", "شیفت شب")
+        val SHIFT_OPTIONS = listOf("شیفت صبح", "شیفت شب")
     }
 }
 

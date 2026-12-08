@@ -12,6 +12,7 @@ import org.example.project.domain.model.MovementType
 import org.example.project.domain.model.UserRole
 import org.example.project.ui.state.AuthState
 import org.example.project.ui.state.PilotViewModel
+import org.example.project.ui.state.SupervisorDraftState
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PilotViewModelTest {
@@ -50,6 +51,22 @@ class PilotViewModelTest {
     }
 
     @Test
+    fun shiftOptionsOnlyAllowMorningAndNight() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_STAFF)
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+
+        assertEquals(listOf("شیفت صبح", "شیفت شب"), SupervisorDraftState.SHIFT_OPTIONS)
+        assertEquals("شیفت صبح", vm.uiState.value.supervisorDraft.shiftLabel)
+
+        vm.setShiftLabel("شیفت عصر")
+        assertEquals("شیفت صبح", vm.uiState.value.supervisorDraft.shiftLabel)
+
+        vm.setShiftLabel("شیفت شب")
+        assertEquals("شیفت شب", vm.uiState.value.supervisorDraft.shiftLabel)
+    }
+
+    @Test
     fun submittingDispatchCreatesDispatchAndClearsDraft() = runTest {
         val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_STAFF)
         val vm = PilotViewModel(repo, this)
@@ -57,7 +74,7 @@ class PilotViewModelTest {
 
         val item = vm.uiState.value.catalog.first { it.id == "item-beans" }
         vm.addPresetToDraft(item, item.presets.first())
-        vm.setShiftLabel("شیفت عصر")
+        vm.setShiftLabel("شیفت شب")
         vm.submitDispatch()
         advanceUntilIdle()
 
@@ -68,7 +85,7 @@ class PilotViewModelTest {
 
         val dispatches = repo.getRecentDispatches().getOrThrow()
         assertEquals(1, dispatches.size)
-        assertEquals("شیفت عصر", dispatches.first().shiftLabel)
+        assertEquals("شیفت شب", dispatches.first().shiftLabel)
         assertEquals(MovementType.WITHDRAWAL, dispatches.first().lines.first().movementType)
     }
 
