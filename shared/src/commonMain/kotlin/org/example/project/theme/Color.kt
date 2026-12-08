@@ -5,14 +5,18 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
+// Core 5-Color Brand Palette
 val Timberwolf = Color(0xFFDAD7CD)
 val Sage = Color(0xFFA3B18A)
 val FernGreen = Color(0xFF588157)
 val HunterGreen = Color(0xFF3A5A40)
 val PineForest = Color(0xFF344E41)
 
-val WarmPaper = Color(0xFFF6F5F0)
+// Refined Surface & Text Tokens Derived from Brand Palette
+val WarmPaper = Color(0xFFF4F3EE)
+val CrispSurface = Color(0xFFFFFFFF)
 val SoftCanvas = Color(0xFFECEAE3)
+val MutedPine = Color(0xFF52665B)
 val SageTint = Color(0xFFE6ECDF)
 
 val AppLightColorScheme = lightColorScheme(
@@ -22,18 +26,18 @@ val AppLightColorScheme = lightColorScheme(
     onPrimaryContainer = PineForest,
     secondary = FernGreen,
     onSecondary = Color.White,
-    secondaryContainer = Timberwolf,
+    secondaryContainer = SoftCanvas,
     onSecondaryContainer = PineForest,
     tertiary = Sage,
     onTertiary = PineForest,
-    background = Timberwolf,
+    background = WarmPaper,
     onBackground = PineForest,
-    surface = WarmPaper,
+    surface = CrispSurface,
     onSurface = PineForest,
     surfaceVariant = SoftCanvas,
-    onSurfaceVariant = HunterGreen,
+    onSurfaceVariant = MutedPine,
     outline = Sage,
-    outlineVariant = Color(0xFFC5C9BC),
+    outlineVariant = Timberwolf,
     error = Color(0xFFA6342E),
     onError = Color.White,
     errorContainer = Color(0xFFF9E2E0),
@@ -47,7 +51,8 @@ data class AppStatusColors(
     val lowContainer: Color = Color(0xFFF8EDD6),
     val lowContent: Color = Color(0xFF9A5B00),
     val healthyContainer: Color = SageTint,
-    val healthyContent: Color = HunterGreen,
+    val healthyContent: Color = FernGreen,
+    val mutedText: Color = MutedPine,
 )
 
 val DefaultAppStatusColors = AppStatusColors()

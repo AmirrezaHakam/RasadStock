@@ -184,6 +184,7 @@ class PilotViewModel(
                     lastSubmittedDispatchId = null,
                 ),
                 errorMessage = null,
+                successMessage = null,
             )
         }
     }

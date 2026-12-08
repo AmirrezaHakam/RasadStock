@@ -39,7 +39,16 @@ CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { ..
 ## Color palette
 
 - Never hardcode arbitrary hex colors in UI screens; always use `MaterialTheme.colorScheme.*` and `AppThemeTokens.statusColors` from `org.example.project.theme`.
-- Keep `Timberwolf` (`#DAD7CD`) as screen background, `WarmPaper` (`surface`) for cards, `HunterGreen` (`primary`) for main actions, `FernGreen` (`secondary`) for secondary accents, `Sage` (`outline`/`tertiary`) for borders/chips, and `PineForest` (`onSurface`/`onBackground`) for primary text.
+- Keep the 5-color brand palette (`#DAD7CD` Timberwolf, `#A3B18A` Sage, `#588157` FernGreen, `#3A5A40` HunterGreen, `#344E41` PineForest) with refined surface hierarchy:
+  - `background` = `#F4F3EE` (`WarmPaper`, clean light warm paper canvas)
+  - `surface` = `#FFFFFF` (`CrispSurface`, elevated cards and tables)
+  - `surfaceVariant` = `#ECEAE3` (`SoftCanvas`, table headers, search inputs, secondary panels)
+  - `outlineVariant` = `#DAD7CD` (`Timberwolf`, crisp `1.dp` card borders and table dividers)
+  - `outline` = `#A3B18A` (`Sage`, active chip borders and subtle accents)
+  - `primary` = `#3A5A40` (`HunterGreen`, primary CTAs and active navigation)
+  - `secondary` = `#588157` (`FernGreen`, positive actions and healthy indicators)
+  - `onBackground` / `onSurface` = `#344E41` (`PineForest`, high-contrast primary text)
+  - `onSurfaceVariant` / `AppThemeTokens.statusColors.mutedText` = `#52665B` (`MutedPine`, metadata and subtitles)
 
 ## Digit normalization
 

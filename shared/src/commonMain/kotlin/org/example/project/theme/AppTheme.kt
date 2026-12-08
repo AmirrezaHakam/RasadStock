@@ -9,19 +9,23 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
-import org.jetbrains.compose.resources.Font
+import androidx.compose.ui.unit.sp
 import org.example.project.generated.resources.Res
 import org.example.project.generated.resources.vazirmatn_bold
 import org.example.project.generated.resources.vazirmatn_medium
 import org.example.project.generated.resources.vazirmatn_regular
+import org.jetbrains.compose.resources.Font
+
+@Composable
+fun vazirmatnFamily(): FontFamily = FontFamily(
+    Font(Res.font.vazirmatn_regular, FontWeight.Normal),
+    Font(Res.font.vazirmatn_medium, FontWeight.Medium),
+    Font(Res.font.vazirmatn_bold, FontWeight.Bold),
+)
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) {
-    val vazirmatn = FontFamily(
-        Font(Res.font.vazirmatn_regular, FontWeight.Normal),
-        Font(Res.font.vazirmatn_medium, FontWeight.Medium),
-        Font(Res.font.vazirmatn_bold, FontWeight.Bold),
-    )
+    val vazirmatn = vazirmatnFamily()
 
     CompositionLocalProvider(
         LocalLayoutDirection provides LayoutDirection.Rtl,
@@ -42,25 +46,111 @@ object AppThemeTokens {
 }
 
 private fun vazirmatnTypography(fontFamily: FontFamily): Typography {
-    val base = Typography()
     return Typography(
-        displayLarge = base.displayLarge.withFontFamily(fontFamily),
-        displayMedium = base.displayMedium.withFontFamily(fontFamily),
-        displaySmall = base.displaySmall.withFontFamily(fontFamily),
-        headlineLarge = base.headlineLarge.withFontFamily(fontFamily),
-        headlineMedium = base.headlineMedium.withFontFamily(fontFamily),
-        headlineSmall = base.headlineSmall.withFontFamily(fontFamily),
-        titleLarge = base.titleLarge.withFontFamily(fontFamily),
-        titleMedium = base.titleMedium.withFontFamily(fontFamily),
-        titleSmall = base.titleSmall.withFontFamily(fontFamily),
-        bodyLarge = base.bodyLarge.withFontFamily(fontFamily),
-        bodyMedium = base.bodyMedium.withFontFamily(fontFamily),
-        bodySmall = base.bodySmall.withFontFamily(fontFamily),
-        labelLarge = base.labelLarge.withFontFamily(fontFamily),
-        labelMedium = base.labelMedium.withFontFamily(fontFamily),
-        labelSmall = base.labelSmall.withFontFamily(fontFamily),
+        displayLarge = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 36.sp,
+            lineHeight = 46.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        displayMedium = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 32.sp,
+            lineHeight = 42.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        displaySmall = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 28.sp,
+            lineHeight = 38.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        headlineLarge = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 26.sp,
+            lineHeight = 36.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        headlineMedium = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 22.sp,
+            lineHeight = 32.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        headlineSmall = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 19.sp,
+            lineHeight = 28.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        titleLarge = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 18.sp,
+            lineHeight = 26.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        titleMedium = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp,
+            lineHeight = 23.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        titleSmall = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        bodyLarge = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 15.sp,
+            lineHeight = 24.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        bodyMedium = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 14.sp,
+            lineHeight = 22.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        bodySmall = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        labelLarge = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        labelMedium = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontFeatureSettings = "tnum",
+        ),
+        labelSmall = TextStyle(
+            fontFamily = fontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+            fontFeatureSettings = "tnum",
+        ),
     )
 }
-
-private fun TextStyle.withFontFamily(fontFamily: FontFamily): TextStyle =
-    copy(fontFamily = fontFamily)
