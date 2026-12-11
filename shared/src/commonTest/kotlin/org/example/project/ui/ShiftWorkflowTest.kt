@@ -170,6 +170,61 @@ class ShiftWorkflowTest {
     }
 
     @Test
+    fun delayedSubmissionUsesThePastShiftAndKeepsItActive() = runTest {
+        val storage = MemoryStorage()
+        val repo = FakeInventoryRepository()
+        val user = FakeInventoryRepository.DEFAULT_STAFF.id
+        val now = localShiftTime()
+        val today = now.date.toString()
+        val period = ShiftSlot.atHour(now.hour)
+        val delayed = context.copy(isDelayed = true)
+        val vm = PilotViewModel(repo, this, storage)
+        advanceUntilIdle()
+        vm.restoreShift(user, branch, today, period)
+        vm.confirmShift(delayed)
+        vm.addCustomQuantityToDraft(vm.uiState.value.catalog.first(), "۳")
+        vm.submitDispatch()
+        advanceUntilIdle()
+
+        assertContains(assertNotNull(vm.uiState.value.successMessage), "ثبت با تأخیر")
+        assertEquals(delayed, vm.uiState.value.supervisorDraft.context)
+        assertTrue(vm.uiState.value.supervisorDraft.draftLines.isEmpty())
+        assertNull(ShiftRecords(storage, user, branch).draft())
+
+        vm.restoreShift(user, branch, today, period)
+        assertEquals(delayed, vm.uiState.value.supervisorDraft.context)
+        val list = repo.shiftLists(branch).getOrThrow().single()
+        assertEquals(delayed.shiftDateIso, list.date)
+        assertEquals(delayed.shiftSlot, list.slot)
+        assertTrue(list.hasDelayedEntry)
+        assertTrue(repo.getRecentDispatches().getOrThrow().single().isDelayed)
+
+        val reopened = PilotViewModel(repo, this, storage)
+        advanceUntilIdle()
+        reopened.restoreShift(user, branch, today, period)
+        assertNull(reopened.uiState.value.supervisorDraft.context)
+    }
+
+    @Test
+    fun onTimeSubmissionUsesStandardConfirmationAndHasNoDelayedFlag() = runTest {
+        val repo = FakeInventoryRepository()
+        val now = localShiftTime()
+        val period = ShiftSlot.atHour(now.hour)
+        val onTime = context.copy(shiftDateIso = now.date.toString(), shiftSlot = period, confirmedDuring = period)
+        val vm = PilotViewModel(repo, this, MemoryStorage())
+        advanceUntilIdle()
+        vm.restoreShift(FakeInventoryRepository.DEFAULT_STAFF.id, branch, onTime.shiftDateIso, period)
+        vm.confirmShift(onTime)
+        vm.addCustomQuantityToDraft(vm.uiState.value.catalog.first(), "۲")
+        vm.submitDispatch()
+        advanceUntilIdle()
+
+        assertEquals("حواله شیفت با موفقیت ثبت شد.", vm.uiState.value.successMessage)
+        assertFalse(repo.shiftLists(branch).getOrThrow().single().hasDelayedEntry)
+        assertFalse(repo.getRecentDispatches().getOrThrow().single().isDelayed)
+    }
+
+    @Test
     fun blankSubstituteNamesAreRejected() = runTest {
         val repo = FakeInventoryRepository()
         for (name in listOf("", " \t ")) {

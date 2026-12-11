@@ -48,7 +48,7 @@ class PilotViewModel(
         runCatching {
             val draft = _uiState.value.supervisorDraft
             val current = draft.context?.takeIf { it.branchId == branch }
-            if (current != null && (draft.draftLines.isNotEmpty() || current.appliesOn(date, period))) return
+            if (current != null && (current.isDelayed || draft.draftLines.isNotEmpty() || current.appliesOn(date, period))) return
             val saved = local.draft()?.takeIf { it.items.isNotEmpty() }
             val active = saved?.context
             requestId = saved?.requestId
@@ -85,7 +85,7 @@ class PilotViewModel(
             val now = localShiftTime()
             val period = ShiftSlot.atHour(now.hour)
             _uiState.update { state ->
-                val active = state.supervisorDraft.context?.takeIf { it.appliesOn(now.date.toString(), period) }
+                val active = state.supervisorDraft.context?.takeIf { it.isDelayed || it.appliesOn(now.date.toString(), period) }
                 state.copy(supervisorDraft = SupervisorDraftState(context = active, shiftLabel = (active?.shiftSlot ?: period).label))
             }
         }.onFailure { storageError() }
@@ -398,7 +398,7 @@ class PilotViewModel(
                     requestId = null
                     val now = localShiftTime()
                     val active = draft.context?.takeIf {
-                        it.appliesOn(now.date.toString(), ShiftSlot.atHour(now.hour))
+                        it.isDelayed || it.appliesOn(now.date.toString(), ShiftSlot.atHour(now.hour))
                     }
                     _uiState.update {
                         it.copy(
@@ -407,7 +407,11 @@ class PilotViewModel(
                                 shiftLabel = draft.shiftLabel,
                                 lastSubmittedDispatchId = dispatchId,
                             ),
-                            successMessage = "حواله شیفت با موفقیت ثبت شد.",
+                            successMessage = if (draft.context?.isDelayed == true) {
+                                "حواله با برچسب «ثبت با تأخیر» در سیستم ثبت شد."
+                            } else {
+                                "حواله شیفت با موفقیت ثبت شد."
+                            },
                             errorMessage = if (cleared.isFailure) "پاک کردن پیش‌نویس محلی ممکن نشد." else null,
                         )
                     }

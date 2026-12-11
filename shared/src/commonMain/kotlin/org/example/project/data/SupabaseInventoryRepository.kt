@@ -275,6 +275,7 @@ class SupabaseInventoryRepository(
                 put("p_branch", branchId)
                 put("p_date", context.shiftDateIso)
                 put("p_slot", context.shiftSlot.name)
+                put("p_is_delayed", context.isDelayed)
                 put("p_supervisor", context.supervisorId?.let { JsonPrimitive(it) } ?: JsonNull)
                 put("p_supervisor_name", context.supervisorName.trim())
                 put("p_note", note)
@@ -390,6 +391,7 @@ class SupabaseInventoryRepository(
                 submittedAtIso = row.submittedAt,
                 lines = movementsByDispatch[row.id].orEmpty(),
                 branchId = row.branchId,
+                isDelayed = row.isDelayed,
             )
         }
     }
@@ -619,6 +621,7 @@ private data class ShiftDispatchRow(
     @SerialName("submitted_by") val submittedBy: String,
     val note: String? = null,
     @SerialName("submitted_at") val submittedAt: String? = null,
+    @SerialName("is_delayed") val isDelayed: Boolean = false,
 )
 
 @Serializable

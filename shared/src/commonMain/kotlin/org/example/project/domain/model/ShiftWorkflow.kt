@@ -28,6 +28,7 @@ data class ActiveShiftContext(
     val supervisorId: String?,
     val supervisorName: String,
     val confirmedDuring: ShiftSlot = shiftSlot,
+    val isDelayed: Boolean = false,
 ) {
     fun appliesOn(date: String, period: ShiftSlot): Boolean =
         shiftDateIso == date && (confirmedDuring == period || shiftSlot == period)
@@ -52,6 +53,7 @@ data class ShiftList(
     @SerialName("submission_count") val submissions: Int,
     @SerialName("total_distinct_items") val itemCount: Int,
     @SerialName("total_quantity") val totalQuantity: Double,
+    @SerialName("has_delayed_entry") val hasDelayedEntry: Boolean = false,
 )
 
 @Serializable

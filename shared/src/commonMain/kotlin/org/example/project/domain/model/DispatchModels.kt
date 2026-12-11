@@ -49,4 +49,5 @@ data class ShiftDispatchRecord(
     val lines: List<StockMovementRecord> = emptyList(),
     val context: ActiveShiftContext? = null,
     @SerialName("branch_id") val branchId: String? = null,
+    @SerialName("is_delayed") val isDelayed: Boolean = false,
 )

@@ -81,7 +81,9 @@ class FakeInventoryRepository(
                 .maxByOrNull { it.submittedAtIso.orEmpty() }
             val totals = summedItems(records)
             ShiftList(branch, key.first, key.second, latestNamed?.context?.supervisorName.orEmpty(),
-                latest.submittedAtIso.orEmpty(), records.size, totals.size, totals.sumOf { it.quantity })
+                latest.submittedAtIso.orEmpty(), records.size, totals.size, totals.sumOf { it.quantity },
+                hasDelayedEntry = records.any { it.isDelayed },
+            )
         }.sortedByDescending { it.lastUpdated }
     }
 
@@ -328,6 +330,7 @@ class FakeInventoryRepository(
             lines = movementRecords,
             context = confirmedContext,
             branchId = branchId,
+            isDelayed = confirmedContext?.isDelayed == true,
         )
         dispatchId
     }

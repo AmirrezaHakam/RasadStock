@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -17,14 +18,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.minus
+import kotlinx.datetime.plus
 import org.example.project.data.InventoryRepository
 import org.example.project.domain.model.*
 import org.example.project.domain.util.*
@@ -56,7 +63,8 @@ internal fun ShiftWorkspace(
             delay(15_000)
         }
     }
-    val date = now.date.toString()
+    val today = now.date
+    val date = today.toString()
     val period = ShiftSlot.atHour(now.hour)
     var ready by remember { mutableStateOf(false) }
     var changing by remember { mutableStateOf(false) }
@@ -76,6 +84,11 @@ internal fun ShiftWorkspace(
             mutableStateOf(current?.takeIf { it.supervisorId == null }?.supervisorName.orEmpty())
         }
         var slot by remember(current, period) { mutableStateOf(current?.shiftSlot ?: period) }
+        var isDelayed by remember(current) { mutableStateOf(current?.isDelayed == true) }
+        var delayedDate by remember(current) {
+            mutableStateOf(current?.takeIf { it.isDelayed }?.let { LocalDate.parse(it.shiftDateIso) })
+        }
+        val selectedDate = delayedDate?.takeIf { isDelayed }?.coerceAtMost(today) ?: today
         var reload by remember { mutableIntStateOf(0) }
         var choices by remember { mutableStateOf(emptyList<ShiftSupervisor>()) }
         var loading by remember { mutableStateOf(true) }
@@ -135,6 +148,16 @@ internal fun ShiftWorkspace(
                     )
                 }
                 ShiftSegmentedSelector(slot.label) { label -> slot = ShiftSlot.entries.first { it.label == label } }
+                DelayedEntryDatePicker(
+                    isDelayed = isDelayed,
+                    today = today,
+                    selectedDate = selectedDate,
+                    onDelayedChange = { enabled ->
+                        isDelayed = enabled
+                        if (!enabled) delayedDate = null
+                    },
+                    onDateChange = { delayedDate = it },
+                )
                 if (changing && draft.draftLines.isNotEmpty()) {
                     Text("اقلام پیش‌نویس به شیفت انتخاب‌شده منتقل می‌شوند.", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -146,13 +169,22 @@ internal fun ShiftWorkspace(
                 onClick = {
                     val name = if (substituteSelected) customName.trim() else person?.fullName.orEmpty()
                     if (name.isNotBlank()) {
-                        vm.confirmShift(ActiveShiftContext(branch, date, slot, person?.id, name, period))
+                        vm.confirmShift(
+                            ActiveShiftContext(branch, selectedDate.toString(), slot, person?.id, name, period,
+                                isDelayed = isDelayed),
+                        )
                         changing = false
                     }
                 },
                 enabled = canConfirm, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-            ) { Text("تأیید و شروع ثبت (${slot.label})", style = MaterialTheme.typography.labelLarge) }
+            ) {
+                Text(
+                    text = if (isDelayed) "تأیید و شروع ثبت با تأخیر (${slot.label})" else "تأیید و شروع ثبت (${slot.label})",
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         return
     }
@@ -172,15 +204,22 @@ internal fun ShiftWorkspace(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(AppIcons.Person, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = current.supervisorName,
+                    FlowRow(
                         modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    ShiftBadge(current.shiftSlot)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = current.supervisorName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        ShiftBadge(current.shiftSlot)
+                        if (current.isDelayed) DelayedEntryBadge("با تأخیر • ${formatShiftDate(current.shiftDateIso)}")
+                    }
                     Surface(
                         onClick = { changing = true },
                         enabled = !draft.isSubmitting && !draft.restored,
@@ -203,6 +242,71 @@ internal fun ShiftWorkspace(
                 }
             }
             if (draft.restored) RestoredDraftNotice(current, draft.draftLines.size, vm::resumeDraft, vm::discardDraft)
+        }
+    }
+}
+
+@Composable
+private fun DelayedEntryDatePicker(
+    isDelayed: Boolean,
+    today: LocalDate,
+    selectedDate: LocalDate,
+    onDelayedChange: (Boolean) -> Unit,
+    onDateChange: (LocalDate) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val status = AppThemeTokens.statusColors
+    val shape = RoundedCornerShape(12.dp)
+    Surface(shape = shape, color = colors.surfaceVariant) {
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .toggleable(value = isDelayed, role = Role.Switch, onValueChange = onDelayedChange)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("ثبت با تأخیر (تاریخ یا شیفت قبلی)", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            Switch(checked = isDelayed, onCheckedChange = null)
+        }
+    }
+    if (isDelayed) {
+        Surface(
+            shape = shape,
+            color = status.lowContainer,
+            border = BorderStroke(1.dp, status.lowContent.copy(alpha = 0.3f)),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("دیروز" to today.minus(1, DateTimeUnit.DAY),
+                        "پریروز" to today.minus(2, DateTimeUnit.DAY), "امروز" to today).forEach { (label, target) ->
+                        FilterChip(
+                            selected = selectedDate == target,
+                            onClick = { onDateChange(target) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { onDateChange(selectedDate.minus(1, DateTimeUnit.DAY)) }) {
+                        Text("روز قبل")
+                    }
+                    Text(
+                        text = formatShiftDate(selectedDate.toString()),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleSmall,
+                        textAlign = TextAlign.Center,
+                    )
+                    TextButton(
+                        onClick = { onDateChange(selectedDate.plus(1, DateTimeUnit.DAY)) },
+                        enabled = selectedDate < today,
+                    ) { Text("روز بعد") }
+                }
+                Metadata(
+                    AppIcons.Warning,
+                    "این حواله با برچسب «ثبت با تأخیر» در پنل مدیر ثبت می‌شود.",
+                    color = status.lowContent,
+                )
+            }
         }
     }
 }
@@ -442,6 +546,7 @@ private fun ConsolidatedShiftCard(list: ShiftList, repository: InventoryReposito
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     ShiftBadge(list.slot)
+                    if (list.hasDelayedEntry) DelayedEntryBadge()
                     ShiftPill(formatShiftDate(list.date))
                     ShiftPill(toPersianDigits(list.submissions.toString()) + " حواله • " +
                         toPersianDigits(list.itemCount.toString()) + " کالا")
@@ -518,6 +623,12 @@ private fun ShiftBadge(slot: ShiftSlot) {
     val morning = slot == ShiftSlot.MORNING
     ShiftPill(slot.label, if (morning) colors.primaryContainer else colors.secondaryContainer,
         if (morning) colors.primary else colors.onSecondaryContainer)
+}
+
+@Composable
+internal fun DelayedEntryBadge(label: String = "ثبت با تأخیر") {
+    val status = AppThemeTokens.statusColors
+    ShiftPill(label, container = status.lowContainer, foreground = status.lowContent, icon = AppIcons.Warning)
 }
 
 @Composable
