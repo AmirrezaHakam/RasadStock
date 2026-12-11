@@ -44,6 +44,6 @@ class PersianDigitsTest {
     @Test
     fun convertsAsciiDigitsToPersian() {
         assertEquals("۱۴۰۳/۱۲/۲۹", toPersianDigits("1403/12/29"))
-        assertEquals("سالم ۲", toPersianDigits("سالم 2"))
+        assertEquals("مطلوب ۲", toPersianDigits("مطلوب 2"))
     }
 }

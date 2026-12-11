@@ -11,6 +11,9 @@ import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.*
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.postgrest.query.Columns
+import org.example.project.domain.util.localShiftTime
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 import kotlinx.serialization.SerialName
@@ -327,6 +330,40 @@ class SupabaseInventoryRepository(
             filter { eq("branch_id", branchId) }
             order("est_days_remaining", Order.ASCENDING)
         }.decodeList()
+    }
+
+    override suspend fun getItemOutflowReport(itemId: String, days: Int): Result<ItemOutflowReport> = runCatching {
+        require(days > 0)
+        val branch = requireBranchId()
+        val now = Clock.System.now()
+        val cutoff = now - (days.toLong() + 7).days
+        val rows = mutableListOf<OutflowMovement>()
+        val pageSize = 500L
+        do {
+            val offset = rows.size.toLong()
+            val page = client.from(TABLE_STOCK_MOVEMENTS).select(Columns.list("dispatch_id,created_at,delta_base")) {
+                filter {
+                    eq("branch_id", branch)
+                    eq("item_id", itemId)
+                    eq("movement_type", "WITHDRAWAL")
+                    gte("created_at", cutoff.toString())
+                    lte("created_at", now.toString())
+                }
+                order("created_at", Order.DESCENDING)
+                order("id", Order.DESCENDING)
+                range(offset, offset + pageSize - 1)
+            }.decodeList<OutflowMovement>()
+            rows.addAll(page)
+        } while (page.size.toLong() == pageSize)
+        val headers = rows.mapNotNull { it.dispatchId }.distinct().chunked(80).flatMap { ids ->
+            client.from(TABLE_SHIFT_DISPATCHES).select(Columns.list("id,shift_date,shift_slot,shift_label,submitted_at")) {
+                filter {
+                    eq("branch_id", branch)
+                    isIn("id", ids)
+                }
+            }.decodeList<OutflowDispatch>()
+        }.associateBy { it.id }
+        aggregateOutflow(itemId, days, localShiftTime(now).date, rows, headers)
     }
 
     override suspend fun getRecentDispatches(limit: Int): Result<List<ShiftDispatchRecord>> = runCatching {

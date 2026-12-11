@@ -22,8 +22,8 @@ sealed interface AuthState {
 enum class StockStatusFilter(val label: String, val status: StockStatus?) {
     ALL("همه", null),
     CRITICAL("بحرانی", StockStatus.CRITICAL),
-    LOW("کم", StockStatus.LOW),
-    HEALTHY("سالم", StockStatus.HEALTHY),
+    LOW("رو به اتمام", StockStatus.LOW),
+    HEALTHY("مطلوب", StockStatus.HEALTHY),
 }
 
 data class SupervisorDraftState(

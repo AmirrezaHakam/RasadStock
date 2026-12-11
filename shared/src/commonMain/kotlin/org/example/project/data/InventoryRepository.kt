@@ -56,6 +56,8 @@ interface InventoryRepository {
 
     suspend fun getReorderSummary(): Result<List<ReorderSummaryItem>>
 
+    suspend fun getItemOutflowReport(itemId: String, days: Int = 14): Result<ItemOutflowReport>
+
     suspend fun getRecentDispatches(limit: Int = 50): Result<List<ShiftDispatchRecord>>
 
     suspend fun recordManagerAdjustment(

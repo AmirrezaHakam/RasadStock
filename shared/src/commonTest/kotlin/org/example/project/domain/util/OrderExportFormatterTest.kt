@@ -39,7 +39,7 @@ class OrderExportFormatterTest {
         assertTrue(csv.contains("\"شیر, پرچرب\""))
         assertTrue(csv.contains("\"لبنیات \"\"محلی\"\"\""))
         assertTrue(csv.contains("12000.5"))
-        assertTrue(csv.contains("کم"))
+        assertTrue(csv.contains("رو به اتمام"))
     }
 
     @Test
@@ -65,6 +65,11 @@ class OrderExportFormatterTest {
         assertTrue(text.contains("دانه قهوه"))
         assertTrue(text.contains("پیشنهاد سفارش: 4300 گرم"))
         assertTrue(text.contains("وضعیت: بحرانی"))
+    }
+
+    @Test
+    fun healthyStockLabelIsOptimal() {
+        assertEquals("مطلوب", StockStatus.HEALTHY.toPersianLabel())
     }
 
     @Test

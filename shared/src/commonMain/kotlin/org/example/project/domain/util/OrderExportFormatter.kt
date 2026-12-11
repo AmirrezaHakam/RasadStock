@@ -56,8 +56,8 @@ fun buildOrderTextSummary(rows: List<ReorderSummaryItem>, title: String = "سف�
 
 fun StockStatus.toPersianLabel(): String = when (this) {
     StockStatus.CRITICAL -> "بحرانی"
-    StockStatus.LOW -> "کم"
-    StockStatus.HEALTHY -> "سالم"
+    StockStatus.LOW -> "رو به اتمام"
+    StockStatus.HEALTHY -> "مطلوب"
 }
 
 internal fun escapeCsv(value: String): String {

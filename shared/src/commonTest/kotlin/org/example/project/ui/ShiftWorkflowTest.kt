@@ -170,39 +170,70 @@ class ShiftWorkflowTest {
     }
 
     @Test
-    fun delayedSubmissionUsesThePastShiftAndKeepsItActive() = runTest {
+    fun delayedEntryTogglesUpdatesSavedDraftSubmitsAndResetsToToday() = runTest {
         val storage = MemoryStorage()
         val repo = FakeInventoryRepository()
         val user = FakeInventoryRepository.DEFAULT_STAFF.id
         val now = localShiftTime()
         val today = now.date.toString()
         val period = ShiftSlot.atHour(now.hour)
-        val delayed = context.copy(isDelayed = true)
+        val pastDate = "2024-03-19"
+        val initialContext = context.copy(shiftDateIso = today, shiftSlot = period, confirmedDuring = period)
         val vm = PilotViewModel(repo, this, storage)
         advanceUntilIdle()
         vm.restoreShift(user, branch, today, period)
-        vm.confirmShift(delayed)
+        vm.confirmShift(initialContext)
         vm.addCustomQuantityToDraft(vm.uiState.value.catalog.first(), "۳")
-        vm.submitDispatch()
+
+        vm.updateDelayedEntry(isDelayed = true, shiftDateIso = pastDate, shiftSlot = ShiftSlot.NIGHT)
+        val expectedDelayed = initialContext.copy(
+            isDelayed = true,
+            shiftDateIso = pastDate,
+            shiftSlot = ShiftSlot.NIGHT,
+        )
+        assertEquals(expectedDelayed, vm.uiState.value.supervisorDraft.context)
+        assertEquals(ShiftSlot.NIGHT.label, vm.uiState.value.supervisorDraft.shiftLabel)
+        assertEquals(expectedDelayed, assertNotNull(ShiftRecords(storage, user, branch).draft()).context)
+
+        // Toggling delayed entry back OFF resets isDelayed and shiftDateIso to today
+        vm.updateDelayedEntry(isDelayed = false, shiftDateIso = pastDate, shiftSlot = period)
+        val resetContext = initialContext.copy(isDelayed = false, shiftDateIso = today, shiftSlot = period)
+        assertEquals(resetContext, vm.uiState.value.supervisorDraft.context)
+        assertEquals(period.label, vm.uiState.value.supervisorDraft.shiftLabel)
+        assertEquals(resetContext, assertNotNull(ShiftRecords(storage, user, branch).draft()).context)
+
+        // Toggle delayed entry ON again and verify persistence across reopen before submission
+        vm.updateDelayedEntry(isDelayed = true, shiftDateIso = pastDate, shiftSlot = ShiftSlot.NIGHT)
+        val reopenedBeforeSubmit = PilotViewModel(repo, this, storage)
+        advanceUntilIdle()
+        reopenedBeforeSubmit.restoreShift(user, branch, today, period)
+        assertTrue(reopenedBeforeSubmit.uiState.value.supervisorDraft.restored)
+        assertEquals(expectedDelayed, reopenedBeforeSubmit.uiState.value.supervisorDraft.context)
+        assertEquals(ShiftSlot.NIGHT.label, reopenedBeforeSubmit.uiState.value.supervisorDraft.shiftLabel)
+
+        reopenedBeforeSubmit.resumeDraft()
+        reopenedBeforeSubmit.submitDispatch()
         advanceUntilIdle()
 
-        assertContains(assertNotNull(vm.uiState.value.successMessage), "ثبت با تأخیر")
-        assertEquals(delayed, vm.uiState.value.supervisorDraft.context)
-        assertTrue(vm.uiState.value.supervisorDraft.draftLines.isEmpty())
+        assertContains(assertNotNull(reopenedBeforeSubmit.uiState.value.successMessage), "ثبت با تأخیر")
+        val afterSubmitContext = assertNotNull(reopenedBeforeSubmit.uiState.value.supervisorDraft.context)
+        assertFalse(afterSubmitContext.isDelayed)
+        assertEquals(today, afterSubmitContext.shiftDateIso)
+        assertEquals(period, afterSubmitContext.shiftSlot)
+        assertEquals(period.label, reopenedBeforeSubmit.uiState.value.supervisorDraft.shiftLabel)
+        assertTrue(reopenedBeforeSubmit.uiState.value.supervisorDraft.draftLines.isEmpty())
         assertNull(ShiftRecords(storage, user, branch).draft())
 
-        vm.restoreShift(user, branch, today, period)
-        assertEquals(delayed, vm.uiState.value.supervisorDraft.context)
         val list = repo.shiftLists(branch).getOrThrow().single()
-        assertEquals(delayed.shiftDateIso, list.date)
-        assertEquals(delayed.shiftSlot, list.slot)
+        assertEquals(pastDate, list.date)
+        assertEquals(ShiftSlot.NIGHT, list.slot)
         assertTrue(list.hasDelayedEntry)
         assertTrue(repo.getRecentDispatches().getOrThrow().single().isDelayed)
 
-        val reopened = PilotViewModel(repo, this, storage)
+        val reopenedAfterSubmit = PilotViewModel(repo, this, storage)
         advanceUntilIdle()
-        reopened.restoreShift(user, branch, today, period)
-        assertNull(reopened.uiState.value.supervisorDraft.context)
+        reopenedAfterSubmit.restoreShift(user, branch, today, period)
+        assertNull(reopenedAfterSubmit.uiState.value.supervisorDraft.context)
     }
 
     @Test

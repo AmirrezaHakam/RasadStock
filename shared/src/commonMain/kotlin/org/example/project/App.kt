@@ -67,6 +67,7 @@ fun App(
                                     onRemoveDraftLine = viewModel::removeDraftLine,
                                     onDecreaseQuantity = viewModel::decreaseDraftQuantity,
                                     onNoteChange = viewModel::setDraftNote,
+                                    onUpdateDelayedEntry = viewModel::updateDelayedEntry,
                                     onSubmit = viewModel::submitDispatch,
                                     onClearMessages = viewModel::clearMessages,
                                 )
@@ -76,6 +77,7 @@ fun App(
 
                     else -> {
                         ManagerDashboardScreen(
+                            loadOutflow = repository::getItemOutflowReport,
                             managerName = session.profile.fullName,
                             branches = session.branches,
                             activeBranchId = session.activeBranchId,

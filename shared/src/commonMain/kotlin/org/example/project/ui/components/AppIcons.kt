@@ -7,6 +7,10 @@ import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
 object AppIcons {
+    val BarChart: ImageVector by lazy {
+        icon(name = "BarChart", pathData = "M3,20H21V22H3ZM4,11H8V18H4ZM10,3H14V18H10ZM16,7H20V18H16Z")
+    }
+
     val Warehouse: ImageVector by lazy {
         icon(
             name = "Warehouse",

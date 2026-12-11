@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -48,30 +49,43 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.minus
+import kotlinx.datetime.plus
+import org.example.project.domain.model.ActiveShiftContext
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.DispatchDraftLine
+import org.example.project.domain.model.ShiftSlot
 import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.util.formatQuantity
+import org.example.project.domain.util.formatShiftDate
+import org.example.project.domain.util.localShiftTime
 import org.example.project.domain.util.parsePositiveNumber
 import org.example.project.domain.util.toPersianDigits
 import org.example.project.theme.AppThemeTokens
@@ -100,6 +114,7 @@ fun SupervisorDispatchScreen(
     onRemoveDraftLine: (String) -> Unit,
     onDecreaseQuantity: (String) -> Unit,
     onNoteChange: (String) -> Unit,
+    onUpdateDelayedEntry: (Boolean, String, ShiftSlot) -> Unit,
     onSubmit: () -> Unit,
     onClearMessages: () -> Unit,
     shiftHeader: @Composable () -> Unit = {},
@@ -194,11 +209,13 @@ fun SupervisorDispatchScreen(
                             ) {
                                 DraftReceiptContent(
                                     shiftLabel = draft.shiftLabel,
+                                    shiftContext = draft.context,
                                     draftLines = draft.draftLines,
                                     note = draft.note,
                                     isSubmitting = draft.isSubmitting,
                                     onNoteChange = onNoteChange,
                                     onRemoveLine = onRemoveDraftLine,
+                                    onUpdateDelayedEntry = onUpdateDelayedEntry,
                                     onSubmit = onSubmit,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -245,11 +262,13 @@ fun SupervisorDispatchScreen(
         ) {
             DraftReceiptContent(
                 shiftLabel = draft.shiftLabel,
+                shiftContext = draft.context,
                 draftLines = draft.draftLines,
                 note = draft.note,
                 isSubmitting = draft.isSubmitting,
                 onNoteChange = onNoteChange,
                 onRemoveLine = onRemoveDraftLine,
+                onUpdateDelayedEntry = onUpdateDelayedEntry,
                 onSubmit = onSubmit,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -326,44 +345,7 @@ private fun CatalogWorkspaceColumn(
         }
 
         item {
-            if (isWide) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CategoryFilterChip(
-                        label = "همه دسته‌ها",
-                        selected = draft.categoryFilter == null,
-                        onClick = { onCategoryChange(null) },
-                    )
-                    categories.forEach { category ->
-                        CategoryFilterChip(
-                            label = category,
-                            selected = draft.categoryFilter == category,
-                            onClick = { onCategoryChange(category) },
-                        )
-                    }
-                }
-            } else {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item {
-                        CategoryFilterChip(
-                            label = "همه دسته‌ها",
-                            selected = draft.categoryFilter == null,
-                            onClick = { onCategoryChange(null) },
-                        )
-                    }
-                    items(categories) { category ->
-                        CategoryFilterChip(
-                            label = category,
-                            selected = draft.categoryFilter == category,
-                            onClick = { onCategoryChange(category) },
-                        )
-                    }
-                }
-            }
+            InventoryCategoryTags(categories, draft.categoryFilter, isWide, onCategoryChange)
         }
 
         if (isCatalogLoading && catalog.isEmpty()) {
@@ -465,6 +447,28 @@ internal fun ShiftSegmentedSelector(
         label = { it },
         onSelect = onShiftChange,
     )
+}
+
+@Composable
+internal fun InventoryCategoryTags(
+    categories: List<String>,
+    selected: String?,
+    isWide: Boolean,
+    onSelect: (String?) -> Unit,
+) {
+    val options = listOf(null) + categories
+    val chip: @Composable (String?) -> Unit = { category ->
+        CategoryFilterChip(category ?: "همه دسته‌ها", selected == category) { onSelect(category) }
+    }
+    if (isWide) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { chip(it) }
+        }
+    } else {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(options) { chip(it) }
+        }
+    }
 }
 
 @Composable
@@ -716,19 +720,38 @@ private fun CatalogItemCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DraftReceiptContent(
     shiftLabel: String,
+    shiftContext: ActiveShiftContext?,
     draftLines: List<DispatchDraftLine>,
     note: String,
     isSubmitting: Boolean,
     onNoteChange: (String) -> Unit,
     onRemoveLine: (String) -> Unit,
+    onUpdateDelayedEntry: (Boolean, String, ShiftSlot) -> Unit,
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val now by produceState(localShiftTime()) {
+        while (true) {
+            value = localShiftTime()
+            delay(15_000.milliseconds)
+        }
+    }
+    val today = now.date
+    val isDelayed = shiftContext?.isDelayed == true
+    val selectedDate = remember(shiftContext?.shiftDateIso, today) {
+        shiftContext?.shiftDateIso
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?.coerceAtMost(today)
+            ?: today
+    }
+    val selectedSlot = shiftContext?.shiftSlot ?: ShiftSlot.atHour(now.hour)
+
     Column(
-        modifier = modifier,
+        modifier = modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(
@@ -736,17 +759,26 @@ private fun DraftReceiptContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = "رسید حواله شیفت",
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Text(
-                    text = shiftLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = shiftLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (isDelayed) {
+                        DelayedEntryBadge("با تأخیر • ${formatShiftDate(selectedDate.toString())}")
+                    }
+                }
             }
 
             Surface(
@@ -796,7 +828,7 @@ private fun DraftReceiptContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
+                    .heightIn(max = 260.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -861,6 +893,26 @@ private fun DraftReceiptContent(
             modifier = Modifier.fillMaxWidth(),
         )
 
+        if (shiftContext != null) {
+            DelayedEntryDatePicker(
+                isDelayed = isDelayed,
+                today = today,
+                selectedDate = selectedDate,
+                selectedSlot = selectedSlot,
+                enabled = !isSubmitting,
+                onDelayedChange = { enabled ->
+                    val targetSlot = if (enabled) selectedSlot else shiftContext.confirmedDuring
+                    onUpdateDelayedEntry(enabled, selectedDate.toString(), targetSlot)
+                },
+                onDateChange = { newDate ->
+                    onUpdateDelayedEntry(true, newDate.toString(), selectedSlot)
+                },
+                onSlotChange = { newSlot ->
+                    onUpdateDelayedEntry(true, selectedDate.toString(), newSlot)
+                },
+            )
+        }
+
         Button(
             onClick = onSubmit,
             enabled = !isSubmitting && draftLines.isNotEmpty(),
@@ -887,7 +939,153 @@ private fun DraftReceiptContent(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("ثبت نهایی حواله شیفت", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = if (isDelayed) "ثبت نهایی با تأخیر" else "ثبت نهایی حواله شیفت",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DelayedEntryDatePicker(
+    isDelayed: Boolean,
+    today: LocalDate,
+    selectedDate: LocalDate,
+    selectedSlot: ShiftSlot,
+    enabled: Boolean = true,
+    onDelayedChange: (Boolean) -> Unit,
+    onDateChange: (LocalDate) -> Unit,
+    onSlotChange: (ShiftSlot) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val status = AppThemeTokens.statusColors
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        shape = shape,
+        color = if (isDelayed) status.lowContainer else colors.surfaceVariant.copy(alpha = 0.65f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isDelayed) status.lowContent.copy(alpha = 0.35f) else colors.outlineVariant,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = isDelayed,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = onDelayedChange,
+                )
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "ثبت با تأخیر (تاریخ یا شیفت قبلی)",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                color = if (isDelayed) status.lowContent else colors.onSurface,
+            )
+            Switch(checked = isDelayed, onCheckedChange = null, enabled = enabled)
+        }
+    }
+    if (isDelayed) {
+        Surface(
+            shape = shape,
+            color = status.lowContainer,
+            border = BorderStroke(1.dp, status.lowContent.copy(alpha = 0.3f)),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(
+                        "دیروز" to today.minus(1, DateTimeUnit.DAY),
+                        "پریروز" to today.minus(2, DateTimeUnit.DAY),
+                        "امروز" to today,
+                    ).forEach { (label, target) ->
+                        val selected = selectedDate == target
+                        Surface(
+                            onClick = { onDateChange(target) },
+                            enabled = enabled,
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) colors.primary else colors.surface,
+                            contentColor = if (selected) colors.onPrimary else colors.onSurface,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (selected) colors.primary else colors.outlineVariant,
+                            ),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = { onDateChange(selectedDate.minus(1, DateTimeUnit.DAY)) },
+                            enabled = enabled,
+                            shape = RoundedCornerShape(8.dp),
+                        ) { Text("روز قبل", style = MaterialTheme.typography.labelMedium) }
+                        Text(
+                            text = formatShiftDate(selectedDate.toString()),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface,
+                            textAlign = TextAlign.Center,
+                        )
+                        TextButton(
+                            onClick = { onDateChange(selectedDate.plus(1, DateTimeUnit.DAY)) },
+                            enabled = enabled && selectedDate < today,
+                            shape = RoundedCornerShape(8.dp),
+                        ) { Text("روز بعد", style = MaterialTheme.typography.labelMedium) }
+                    }
+                }
+                RasadSegmentedSelector(
+                    options = ShiftSlot.entries,
+                    selected = selectedSlot,
+                    label = { it.label },
+                    onSelect = onSlotChange,
+                    enabled = enabled,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Warning,
+                        contentDescription = null,
+                        tint = status.lowContent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "این حواله با برچسب «ثبت با تأخیر» در پنل مدیر ثبت می‌شود.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = status.lowContent,
+                    )
+                }
             }
         }
     }

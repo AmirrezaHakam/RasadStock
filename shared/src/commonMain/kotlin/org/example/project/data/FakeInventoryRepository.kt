@@ -4,6 +4,9 @@ package org.example.project.data
 
 import org.example.project.domain.model.*
 
+import org.example.project.domain.util.localShiftTime
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Instant
 import kotlin.math.abs
 import kotlin.uuid.Uuid
 import org.example.project.domain.model.Branch
@@ -26,7 +29,7 @@ import org.example.project.domain.model.UserSession
 class FakeInventoryRepository(
     seedItems: List<CatalogItem> = defaultCatalog(),
     initialUser: UserProfile? = DEFAULT_STAFF,
-    private val nowIso: () -> String = { "2026-03-20T08:30:00Z" },
+    private val nowIso: () -> String = { kotlin.time.Clock.System.now().toString() },
 ) : InventoryRepository {
 
     private val branches = listOf(
@@ -370,6 +373,25 @@ class FakeInventoryRepository(
                 branchId = branchId,
             )
         }
+    }
+
+    override suspend fun getItemOutflowReport(itemId: String, days: Int): Result<ItemOutflowReport> = runCatching {
+        require(days > 0)
+        val branch = requireBranchId()
+        val now = Instant.parse(nowIso())
+        val cutoff = now - (days.toLong() + 7).days
+        val rows = movements.filter {
+            it.branchId == branch && it.itemId == itemId && it.movementType == MovementType.WITHDRAWAL
+        }.mapNotNull { movement ->
+            val created = movement.createdAtIso ?: return@mapNotNull null
+            if (Instant.parse(created) in cutoff..now) OutflowMovement(movement.dispatchId, created, movement.deltaBase)
+            else null
+        }
+        val headers = dispatches.filter { it.branchId == branch }.associate { dispatch ->
+            dispatch.id to OutflowDispatch(dispatch.id, dispatch.context?.shiftDateIso, dispatch.context?.shiftSlot,
+                dispatch.shiftLabel, dispatch.submittedAtIso)
+        }
+        aggregateOutflow(itemId, days, localShiftTime(now).date, rows, headers)
     }
 
     override suspend fun getRecentDispatches(limit: Int): Result<List<ShiftDispatchRecord>> = runCatching {

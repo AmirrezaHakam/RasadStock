@@ -91,6 +91,32 @@ class PilotViewModel(
         }.onFailure { storageError() }
     }
 
+    fun updateDelayedEntry(isDelayed: Boolean, shiftDateIso: String, shiftSlot: ShiftSlot) {
+        val draft = _uiState.value.supervisorDraft
+        val current = draft.context ?: return
+        if (draft.isSubmitting || draft.restored) return
+        val today = localShiftTime().date.toString()
+        val updated = current.copy(
+            isDelayed = isDelayed,
+            shiftDateIso = if (isDelayed) shiftDateIso else today,
+            shiftSlot = shiftSlot,
+        )
+        runCatching {
+            records?.confirm(updated)
+            _uiState.update {
+                it.copy(
+                    supervisorDraft = it.supervisorDraft.copy(
+                        context = updated,
+                        shiftLabel = shiftSlot.label,
+                    ),
+                )
+            }
+            if (_uiState.value.supervisorDraft.draftLines.isNotEmpty() || requestId != null) {
+                persistDraft()
+            }
+        }.onFailure { storageError() }
+    }
+
     private fun persistDraft() {
         val draft = _uiState.value.supervisorDraft
         val context = draft.context ?: return
@@ -397,14 +423,25 @@ class PilotViewModel(
                     if (records !== submittedRecords) return@fold
                     requestId = null
                     val now = localShiftTime()
-                    val active = draft.context?.takeIf {
-                        it.isDelayed || it.appliesOn(now.date.toString(), ShiftSlot.atHour(now.hour))
+                    val today = now.date.toString()
+                    val period = ShiftSlot.atHour(now.hour)
+                    val active = draft.context?.let { ctx ->
+                        if (ctx.isDelayed) {
+                            ctx.copy(
+                                shiftDateIso = today,
+                                shiftSlot = period,
+                                confirmedDuring = period,
+                                isDelayed = false,
+                            )
+                        } else {
+                            ctx.takeIf { it.appliesOn(today, period) }
+                        }
                     }
                     _uiState.update {
                         it.copy(
                             supervisorDraft = SupervisorDraftState(
                                 context = active,
-                                shiftLabel = draft.shiftLabel,
+                                shiftLabel = (active?.shiftSlot ?: draft.context?.shiftSlot ?: period).label,
                                 lastSubmittedDispatchId = dispatchId,
                             ),
                             successMessage = if (draft.context?.isDelayed == true) {

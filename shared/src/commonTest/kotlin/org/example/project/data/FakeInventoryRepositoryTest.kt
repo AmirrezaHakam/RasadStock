@@ -5,12 +5,70 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import org.example.project.domain.model.ActiveShiftContext
+import org.example.project.domain.model.ShiftSlot
+import org.example.project.domain.util.localShiftTime
+import kotlin.time.Instant
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.minus
 import org.example.project.domain.model.CatalogImportRow
 import org.example.project.domain.model.CatalogItemDraft
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.MovementType
 
 class FakeInventoryRepositoryTest {
+
+    @Test
+    fun itemOutflowUsesShiftDatesAndFillsTheWholeWindow() = runTest {
+        val timestamp = "2026-03-20T09:00:00Z"
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER, nowIso = { timestamp })
+        val today = localShiftTime(Instant.parse(timestamp)).date
+        val yesterday = today.minus(1, DateTimeUnit.DAY).toString()
+        val item = "item-cup"
+        suspend fun submit(date: String, slot: ShiftSlot, vararg quantities: Double) {
+            val context = ActiveShiftContext(FakeInventoryRepository.DEFAULT_BRANCH_ID, date, slot, null, "مریم")
+            repo.submitShiftDispatch(slot.label, null,
+                quantities.map { DispatchDraftLine(item, "لیوان", "عدد", it, "عدد") }, context).getOrThrow()
+        }
+        submit(yesterday, ShiftSlot.MORNING, 2.0, 3.0)
+        submit(yesterday, ShiftSlot.NIGHT, 4.0)
+        submit(today.toString(), ShiftSlot.NIGHT, 3.0)
+        submit(today.minus(3, DateTimeUnit.DAY).toString(), ShiftSlot.NIGHT, 10.0)
+        repo.recordManagerAdjustment(item, 12.0, MovementType.RESTOCK, null).getOrThrow()
+
+        val report = repo.getItemOutflowReport(item, 3).getOrThrow()
+        assertEquals(3, report.daysWindow)
+        assertEquals(item, report.itemId)
+        assertEquals((2 downTo 0).map { today.minus(it, DateTimeUnit.DAY).toString() }, report.points.map { it.dateIso })
+        assertEquals(listOf(0.0, 9.0, 3.0), report.points.map { it.totalQuantity })
+        assertEquals(listOf(0, 2, 1), report.points.map { it.dispatchCount })
+        assertEquals(12.0, report.totalOutflow)
+        assertEquals(4.0, report.avgDailyOutflow)
+        assertEquals(report.points[1], report.peakPoint)
+        assertEquals(5.0, report.points[1].morningQuantity)
+        assertEquals(4.0, report.points[1].nightQuantity)
+        assertEquals(5.0, report.morningTotal)
+        assertEquals(7.0, report.nightTotal)
+        repo.setActiveBranch(FakeInventoryRepository.SECOND_BRANCH_ID).getOrThrow()
+        assertEquals(null, repo.getItemOutflowReport(item, 3).getOrThrow().peakPoint)
+    }
+
+    @Test
+    fun legacyWithdrawalsUseTehranDateAndIgnoreOtherItems() = runTest {
+        var clock = "2026-03-19T21:15:00Z"
+        val repo = FakeInventoryRepository(nowIso = { clock })
+        val lines = listOf(
+            DispatchDraftLine("item-cup", "لیوان", "عدد", 3.0, ""),
+            DispatchDraftLine("item-beans", "قهوه", "گرم", 20.0, ""),
+        )
+        repo.submitShiftDispatch("شیفت عصر", null, lines).getOrThrow()
+        clock = "2026-03-21T12:00:00Z"
+        val report = repo.getItemOutflowReport("item-cup", 4).getOrThrow()
+        assertEquals(3.0, report.totalOutflow)
+        assertEquals(3.0, report.nightTotal)
+        assertEquals(0.0, report.morningTotal)
+        assertEquals("2026-03-20", report.peakPoint?.dateIso)
+    }
 
     @Test
     fun unitPresetWritesRequireAnAdminAndAnItemInTheActiveBranch() = runTest {

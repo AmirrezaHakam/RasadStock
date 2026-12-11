@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.example.project.domain.model.ItemOutflowReport
 import org.example.project.domain.model.Branch
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.MovementType
@@ -93,7 +94,7 @@ private const val STOCK_COL_STATUS = 0.9f
 private const val STOCK_COL_STOCK = 1.0f
 private const val STOCK_COL_BURN = 1.0f
 private const val STOCK_COL_DAYS = 1.6f
-private const val STOCK_COL_ACTIONS = 1.2f
+private const val STOCK_COL_ACTIONS = 1.8f
 
 private const val ORDER_COL_ITEM = 2.2f
 private const val ORDER_COL_STATUS = 0.9f
@@ -105,6 +106,7 @@ private const val MAX_DAYS_SCALE = 30.0
 
 @Composable
 fun ManagerDashboardScreen(
+    loadOutflow: suspend (String, Int) -> Result<ItemOutflowReport>,
     managerName: String,
     shiftFeed: @Composable () -> Unit,
     supervisorDirectory: @Composable () -> Unit,
@@ -189,6 +191,8 @@ fun ManagerDashboardScreen(
 
                 when (selectedTab) {
                     0 -> StockHealthTab(
+                        branchId = activeBranchId,
+                        loadOutflow = loadOutflow,
                         summary = summary,
                         statusFilter = statusFilter,
                         isLoading = isLoading,
@@ -341,6 +345,8 @@ private fun ManagerTabBar(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StockHealthTab(
+    branchId: String?,
+    loadOutflow: suspend (String, Int) -> Result<ItemOutflowReport>,
     summary: List<ReorderSummaryItem>,
     statusFilter: StockStatusFilter,
     isLoading: Boolean,
@@ -352,12 +358,17 @@ private fun StockHealthTab(
 ) {
     var adjustmentTarget by remember { mutableStateOf<ReorderSummaryItem?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable(branchId) { mutableStateOf<String?>(null) }
+    var chartItemId by rememberSaveable(branchId) { mutableStateOf<String?>(null) }
+    val categories = summary.map { it.category }.distinct()
+    val category = selectedCategory?.takeIf { it in categories }
     val counts = stockCounts(summary)
     val statusColors = AppThemeTokens.statusColors
     val trimmedQuery = searchQuery.trim()
     val filtered = summary
         .filter { item ->
             (statusFilter.status == null || item.stockStatus == statusFilter.status) &&
+                (category == null || item.category == category) &&
                 (trimmedQuery.isBlank() || item.name.contains(trimmedQuery) || item.category.contains(trimmedQuery))
         }
         .sortedWith(
@@ -385,7 +396,7 @@ private fun StockHealthTab(
                     modifier = Modifier.weight(1f),
                 )
                 KpiCard(
-                    title = "کم",
+                    title = "رو به اتمام",
                     count = counts.second,
                     containerColor = statusColors.lowContainer,
                     contentColor = statusColors.lowContent,
@@ -394,7 +405,7 @@ private fun StockHealthTab(
                     modifier = Modifier.weight(1f),
                 )
                 KpiCard(
-                    title = "سالم",
+                    title = "مطلوب",
                     count = counts.third,
                     containerColor = statusColors.healthyContainer,
                     contentColor = statusColors.healthyContent,
@@ -415,18 +426,7 @@ private fun StockHealthTab(
         }
 
         item {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                StockStatusFilter.entries.forEach { filter ->
-                    FilterPill(
-                        label = filter.label,
-                        selected = statusFilter == filter,
-                        onClick = { onFilterChange(filter) },
-                    )
-                }
-            }
+            InventoryCategoryTags(categories, category, !isTableCompact) { selectedCategory = it }
         }
 
         if (isLoading && summary.isEmpty()) {
@@ -459,7 +459,7 @@ private fun StockHealthTab(
             }
         } else if (isTableCompact) {
             items(filtered, key = { it.itemId }) { item ->
-                MobileStockCard(item = item, onAdjust = { adjustmentTarget = item })
+                MobileStockCard(item, onChart = { chartItemId = item.itemId }, onAdjust = { adjustmentTarget = item })
             }
         } else {
             item {
@@ -476,6 +476,7 @@ private fun StockHealthTab(
                             StockTableRow(
                                 item = item,
                                 alternate = index % 2 == 1,
+                                onChart = { chartItemId = item.itemId },
                                 onAdjust = { adjustmentTarget = item },
                             )
                             if (index < filtered.lastIndex) {
@@ -488,6 +489,9 @@ private fun StockHealthTab(
         }
     }
 
+    summary.firstOrNull { it.itemId == chartItemId }?.let { item ->
+        ItemOutflowSheetDialog(item, loadOutflow, onClose = { chartItemId = null })
+    }
     val target = adjustmentTarget
     if (target != null) {
         AdjustmentDialog(
@@ -554,31 +558,6 @@ private fun KpiCard(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun FilterPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        contentColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
-        ),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-        )
     }
 }
 
@@ -676,6 +655,7 @@ private fun RowScope.HeaderCell(label: String, weight: Float) {
 private fun StockTableRow(
     item: ReorderSummaryItem,
     alternate: Boolean,
+    onChart: () -> Unit,
     onAdjust: () -> Unit,
 ) {
     Row(
@@ -730,19 +710,7 @@ private fun StockTableRow(
             StockDaysBar(days = item.estDaysRemaining, status = item.stockStatus)
         }
         TableCell(STOCK_COL_ACTIONS) {
-            OutlinedButton(
-                onClick = onAdjust,
-                shape = RoundedCornerShape(9.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-            ) {
-                Icon(
-                    imageVector = AppIcons.Tune,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                )
-                Spacer(Modifier.width(5.dp))
-                Text("شارژ / تعدیل", style = MaterialTheme.typography.labelSmall, maxLines = 1)
-            }
+            StockActions(onChart, onAdjust)
         }
     }
 }
@@ -791,7 +759,7 @@ private fun StockDaysBar(
 }
 
 @Composable
-private fun MobileStockCard(item: ReorderSummaryItem, onAdjust: () -> Unit) {
+private fun MobileStockCard(item: ReorderSummaryItem, onChart: () -> Unit, onAdjust: () -> Unit) {
     RasadCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -844,18 +812,19 @@ private fun MobileStockCard(item: ReorderSummaryItem, onAdjust: () -> Unit) {
 
         Spacer(Modifier.height(10.dp))
 
-        OutlinedButton(
-            onClick = onAdjust,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(
-                imageVector = AppIcons.Tune,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text("شارژ / تعدیل", style = MaterialTheme.typography.labelLarge)
+        StockActions(onChart, onAdjust)
+    }
+}
+
+@Composable
+private fun StockActions(onChart: () -> Unit, onAdjust: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onChart) {
+            Icon(AppIcons.BarChart, "نمودار خروج کالا", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+        }
+        OutlinedButton(onClick = onAdjust, shape = RoundedCornerShape(9.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)) {
+            Text("شارژ / تعدیل", style = MaterialTheme.typography.labelMedium)
         }
     }
 }
