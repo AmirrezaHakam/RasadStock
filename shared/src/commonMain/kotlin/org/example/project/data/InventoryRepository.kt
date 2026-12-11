@@ -30,6 +30,10 @@ interface InventoryRepository {
 
     suspend fun getAdminCatalog(): Result<List<CatalogItem>>
 
+    suspend fun addUnitPreset(itemId: String, label: String, multiplierToBase: Double): Result<UnitPreset>
+
+    suspend fun deleteUnitPreset(itemId: String, presetId: String): Result<Unit>
+
     suspend fun saveCatalogItem(draft: CatalogItemDraft): Result<CatalogItem>
 
     suspend fun setCatalogItemActive(itemId: String, isActive: Boolean): Result<Unit>

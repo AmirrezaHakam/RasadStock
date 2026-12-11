@@ -83,6 +83,47 @@ class SupabaseInventoryRepository(
         items.map { it.toDomain(presetsByItem[it.id].orEmpty()) }
     }
 
+    override suspend fun addUnitPreset(
+        itemId: String,
+        label: String,
+        multiplierToBase: Double,
+    ): Result<UnitPreset> = runCatching {
+        requirePresetItem(itemId)
+        require(label.isNotBlank()) { "نام پریست را وارد کنید." }
+        require(multiplierToBase.isFinite() && multiplierToBase > 0) { "ضریب تبدیل باید بیشتر از صفر باشد." }
+        val existing = loadPresets(listOf(itemId))[itemId].orEmpty()
+        val preset = UnitPreset(
+            id = Uuid.random().toString(),
+            itemId = itemId,
+            label = label.trim(),
+            multiplierToBase = multiplierToBase,
+            sortOrder = (existing.maxOfOrNull { it.sortOrder } ?: 0) + 1,
+        )
+        client.from(TABLE_ITEM_UNIT_PRESETS).insert(preset)
+        preset
+    }
+
+    override suspend fun deleteUnitPreset(itemId: String, presetId: String): Result<Unit> = runCatching {
+        requirePresetItem(itemId)
+        client.from(TABLE_ITEM_UNIT_PRESETS).delete {
+            filter {
+                eq("item_id", itemId)
+                eq("id", presetId)
+            }
+        }
+    }
+
+    private suspend fun requirePresetItem(itemId: String) {
+        val branchId = requireAdminSession().activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
+        val item = client.from(TABLE_ITEMS).select {
+            filter {
+                eq("branch_id", branchId)
+                eq("id", itemId)
+            }
+        }.decodeList<ItemNameRow>().firstOrNull()
+        require(item != null) { "کالای مورد نظر در این شعبه پیدا نشد." }
+    }
+
     override suspend fun saveCatalogItem(draft: CatalogItemDraft): Result<CatalogItem> = runCatching {
         val session = requireAdminSession()
         val branchId = session.activeBranchId ?: error("شعبه فعال انتخاب نشده است.")

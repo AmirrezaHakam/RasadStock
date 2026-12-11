@@ -139,6 +139,39 @@ class FakeInventoryRepository(
         items.filter { it.branchId == branchId }.sortedBy { it.name }
     }
 
+    override suspend fun addUnitPreset(
+        itemId: String,
+        label: String,
+        multiplierToBase: Double,
+    ): Result<UnitPreset> = runCatching {
+        val index = requirePresetItemIndex(itemId)
+        require(label.isNotBlank()) { "نام پریست را وارد کنید." }
+        require(multiplierToBase.isFinite() && multiplierToBase > 0) { "ضریب تبدیل باید بیشتر از صفر باشد." }
+        val item = items[index]
+        val preset = UnitPreset(
+            id = Uuid.random().toString(),
+            itemId = itemId,
+            label = label.trim(),
+            multiplierToBase = multiplierToBase,
+            sortOrder = (item.presets.maxOfOrNull { it.sortOrder } ?: 0) + 1,
+        )
+        items[index] = item.copy(presets = item.presets + preset)
+        preset
+    }
+
+    override suspend fun deleteUnitPreset(itemId: String, presetId: String): Result<Unit> = runCatching {
+        val index = requirePresetItemIndex(itemId)
+        val item = items[index]
+        items[index] = item.copy(presets = item.presets.filterNot { it.id == presetId })
+    }
+
+    private suspend fun requirePresetItemIndex(itemId: String): Int {
+        val branchId = requireAdmin().activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
+        val index = items.indexOfFirst { it.id == itemId && it.branchId == branchId }
+        require(index >= 0) { "کالای مورد نظر در این شعبه پیدا نشد." }
+        return index
+    }
+
     override suspend fun saveCatalogItem(draft: CatalogItemDraft): Result<CatalogItem> = runCatching {
         requireAdmin()
         val branchId = requireBranchId()

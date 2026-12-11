@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.util.formatQuantity
+import org.example.project.domain.util.parsePositiveNumber
 import org.example.project.domain.util.toPersianDigits
 import org.example.project.platform.pickTextFile
 import org.example.project.ui.components.AppIcons
@@ -708,12 +709,63 @@ private fun ActiveBadge(isActive: Boolean) {
 }
 
 @Composable
+private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInventoryActions) {
+    HorizontalDivider()
+    Text("واحدهای شمارش سریع (پریست)", style = MaterialTheme.typography.titleSmall)
+    editor.presets.forEach { preset ->
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(preset.label, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    toPersianDigits(formatQuantity(preset.multiplierToBase)) + " در واحد پایه",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            TextButton(
+                onClick = { actions.onDeletePreset(preset.id) },
+                enabled = !editor.isBusy,
+            ) { Text("حذف") }
+        }
+    }
+    OutlinedTextField(
+        value = editor.presetLabel,
+        onValueChange = actions.onPresetLabelChange,
+        label = { Text("نام پریست") },
+        singleLine = true,
+        enabled = !editor.isBusy,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = editor.presetMultiplier,
+        onValueChange = actions.onPresetMultiplierChange,
+        label = { Text("ضریب تبدیل به واحد پایه") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        singleLine = true,
+        enabled = !editor.isBusy,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    editor.presetError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    OutlinedButton(
+        onClick = actions.onAddPreset,
+        enabled = !editor.isBusy && editor.presetLabel.isNotBlank() &&
+            parsePositiveNumber(editor.presetMultiplier) != null,
+    ) { Text("افزودن پریست") }
+    if (editor.isChangingPresets) {
+        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+    }
+}
+
+@Composable
 private fun CatalogEditorDialog(
     editor: CatalogEditorState,
     actions: AdminInventoryActions,
 ) {
     AlertDialog(
-        onDismissRequest = { if (!editor.isSaving) actions.onCancelEditor() },
+        onDismissRequest = { if (!editor.isBusy) actions.onCancelEditor() },
         shape = RoundedCornerShape(18.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
@@ -736,7 +788,7 @@ private fun CatalogEditorDialog(
                     label = { Text("کد کالا (SKU)") },
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
-                    enabled = !editor.isSaving,
+                    enabled = !editor.isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -745,7 +797,7 @@ private fun CatalogEditorDialog(
                     label = { Text("نام کالا") },
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
-                    enabled = !editor.isSaving,
+                    enabled = !editor.isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -755,7 +807,7 @@ private fun CatalogEditorDialog(
                         label = { Text("واحد") },
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
-                        enabled = !editor.isSaving,
+                        enabled = !editor.isBusy,
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
@@ -764,7 +816,7 @@ private fun CatalogEditorDialog(
                         label = { Text("دسته‌بندی") },
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
-                        enabled = !editor.isSaving,
+                        enabled = !editor.isBusy,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -782,7 +834,7 @@ private fun CatalogEditorDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(10.dp),
-                    enabled = !editor.isSaving,
+                    enabled = !editor.isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(
@@ -797,15 +849,16 @@ private fun CatalogEditorDialog(
                     Switch(
                         checked = editor.isActive,
                         onCheckedChange = actions.onActiveChange,
-                        enabled = !editor.isSaving,
+                        enabled = !editor.isBusy,
                     )
                 }
+                if (editor.isEditing) CatalogPresetEditor(editor, actions)
             }
         },
         confirmButton = {
             Button(
                 onClick = actions.onSaveItem,
-                enabled = !editor.isSaving,
+                enabled = !editor.isBusy,
                 shape = RoundedCornerShape(10.dp),
             ) {
                 if (editor.isSaving) {
@@ -822,7 +875,7 @@ private fun CatalogEditorDialog(
         dismissButton = {
             TextButton(
                 onClick = actions.onCancelEditor,
-                enabled = !editor.isSaving,
+                enabled = !editor.isBusy,
             ) {
                 Text("انصراف")
             }

@@ -13,6 +13,34 @@ import org.example.project.domain.model.MovementType
 class FakeInventoryRepositoryTest {
 
     @Test
+    fun unitPresetWritesRequireAnAdminAndAnItemInTheActiveBranch() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val item = repo.getAdminCatalog().getOrThrow().first { it.id == "item-cup" }
+        for (invalid in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertTrue(repo.addUnitPreset(item.id, "اسلیو", invalid).isFailure)
+        }
+        assertTrue(repo.addUnitPreset(item.id, "  ", 25.0).isFailure)
+
+        val added = repo.addUnitPreset(item.id, "  ۱ اسلیو  ", 25.0).getOrThrow()
+        assertEquals("۱ اسلیو", added.label)
+        assertEquals(25.0, added.multiplierToBase)
+        assertEquals(item.presets + added, repo.getCatalogWithPresets().getOrThrow().single { it.id == item.id }.presets)
+
+        repo.setActiveBranch(FakeInventoryRepository.SECOND_BRANCH_ID).getOrThrow()
+        assertTrue(repo.addUnitPreset(item.id, "اسلیو", 25.0).isFailure)
+        assertTrue(repo.deleteUnitPreset(item.id, added.id).isFailure)
+
+        repo.signIn("supervisor@demo.local", "pass").getOrThrow()
+        assertTrue(repo.addUnitPreset(item.id, "اسلیو", 25.0).isFailure)
+        assertTrue(repo.deleteUnitPreset(item.id, added.id).isFailure)
+        assertTrue(repo.getCatalogWithPresets().getOrThrow().single { it.id == item.id }.presets.contains(added))
+
+        repo.signIn("manager@demo.local", "pass").getOrThrow()
+        repo.deleteUnitPreset(item.id, added.id).getOrThrow()
+        assertEquals(item.presets, repo.getCatalogWithPresets().getOrThrow().single { it.id == item.id }.presets)
+    }
+
+    @Test
     fun dispatchSubmissionCreatesImmutableNegativeMovementsAndLowersStock() = runTest {
         val repo = FakeInventoryRepository()
 

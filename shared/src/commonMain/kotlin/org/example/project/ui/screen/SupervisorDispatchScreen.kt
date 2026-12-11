@@ -56,6 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,6 +95,7 @@ fun SupervisorDispatchScreen(
     onAddPreset: (CatalogItem, UnitPreset) -> Unit,
     onAddCustom: (CatalogItem, String) -> Unit,
     onRemoveDraftLine: (String) -> Unit,
+    onDecreaseQuantity: (String) -> Unit,
     onNoteChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onClearMessages: () -> Unit,
@@ -170,6 +173,7 @@ fun SupervisorDispatchScreen(
                             onAddPreset = onAddPreset,
                             onAddCustom = onAddCustom,
                             onRemoveDraftLine = onRemoveDraftLine,
+                            onDecreaseQuantity = onDecreaseQuantity,
                         )
 
                         // End/Left column (~36%): Sticky live dispatch draft receipt
@@ -214,6 +218,7 @@ fun SupervisorDispatchScreen(
                             onAddPreset = onAddPreset,
                             onAddCustom = onAddCustom,
                             onRemoveDraftLine = onRemoveDraftLine,
+                            onDecreaseQuantity = onDecreaseQuantity,
                         )
 
                         MobileStickyDraftBar(
@@ -266,6 +271,7 @@ private fun CatalogWorkspaceColumn(
     onAddPreset: (CatalogItem, UnitPreset) -> Unit,
     onAddCustom: (CatalogItem, String) -> Unit,
     onRemoveDraftLine: (String) -> Unit,
+    onDecreaseQuantity: (String) -> Unit,
 ) {
     val chunkedCatalog = remember(catalog) { catalog.chunked(2) }
     val draftLinesByItemId = remember(draft.draftLines) { draft.draftLines.associateBy { it.itemId } }
@@ -399,12 +405,13 @@ private fun CatalogWorkspaceColumn(
                             onCustomValueChange = { customInputs[item.id] = it },
                             onAddPreset = { preset -> onAddPreset(item, preset) },
                             onAddCustom = {
-                                val raw = customInputs[item.id] ?: ""
+                                val raw = customInputs[item.id].orEmpty().ifBlank { "1" }
                                 onAddCustom(item, raw)
                                 if (parsePositiveNumber(raw) != null) {
                                     customInputs[item.id] = ""
                                 }
                             },
+                            onDecreaseQuantity = { onDecreaseQuantity(item.id) },
                             onRemoveFromDraft = { onRemoveDraftLine(item.id) },
                             modifier = Modifier.weight(1f),
                         )
@@ -423,12 +430,13 @@ private fun CatalogWorkspaceColumn(
                     onCustomValueChange = { customInputs[item.id] = it },
                     onAddPreset = { preset -> onAddPreset(item, preset) },
                     onAddCustom = {
-                        val raw = customInputs[item.id] ?: ""
+                        val raw = customInputs[item.id].orEmpty().ifBlank { "1" }
                         onAddCustom(item, raw)
                         if (parsePositiveNumber(raw) != null) {
                             customInputs[item.id] = ""
                         }
                     },
+                    onDecreaseQuantity = { onDecreaseQuantity(item.id) },
                     onRemoveFromDraft = { onRemoveDraftLine(item.id) },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -515,6 +523,7 @@ private fun CatalogItemCard(
     onAddPreset: (UnitPreset) -> Unit,
     onAddCustom: () -> Unit,
     onRemoveFromDraft: () -> Unit,
+    onDecreaseQuantity: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val statusColors = AppThemeTokens.statusColors
@@ -688,6 +697,13 @@ private fun CatalogItemCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            IconButton(
+                onClick = onDecreaseQuantity,
+                enabled = draftLine != null,
+                modifier = Modifier.semantics { contentDescription = "کم کردن یک ${item.baseUnit}" },
+            ) {
+                Text("−", style = MaterialTheme.typography.titleLarge)
+            }
             OutlinedTextField(
                 value = customValue,
                 onValueChange = onCustomValueChange,
@@ -713,7 +729,7 @@ private fun CatalogItemCard(
 
             Surface(
                 onClick = {
-                    if (parsePositiveNumber(customValue) != null) {
+                    if (customValue.isBlank() || parsePositiveNumber(customValue) != null) {
                         feedbackTick++
                     }
                     onAddCustom()
@@ -728,7 +744,8 @@ private fun CatalogItemCard(
                 ) {
                     Icon(
                         imageVector = AppIcons.Add,
-                        contentDescription = "افزودن مقدار دلخواه",
+                        contentDescription = if (customValue.isBlank()) "افزودن یک ${item.baseUnit}"
+                        else "افزودن مقدار دلخواه",
                         modifier = Modifier.size(20.dp),
                     )
                 }

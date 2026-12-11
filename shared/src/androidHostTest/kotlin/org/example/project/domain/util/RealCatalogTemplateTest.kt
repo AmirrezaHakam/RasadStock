@@ -27,5 +27,18 @@ class RealCatalogTemplateTest {
         assertEquals(126, items.map { it.sku.lowercase() }.toSet().size)
         assertEquals(126, items.map { it.nameFa.lowercase() }.toSet().size)
         assertTrue(items.all { it.minStock == 0.0 && it.isActive })
+
+        val bySku = items.associateBy { it.sku }
+        for (number in 4..21) {
+            val sku = "SYR-" + number.toString().padStart(3, '0')
+            assertEquals("بطری", bySku.getValue(sku).unit, sku)
+        }
+        val packs = listOf("CLN-001", "CLN-014", "ING-007", "ING-008", "ING-009", "ING-010", "ING-012")
+        for (sku in packs) assertEquals("بسته", bySku.getValue(sku).unit, sku)
+        val pieces = listOf(
+            "SYR-001", "SYR-002", "SYR-003", "ING-027", "ING-016", "COF-009",
+            "COF-010", "ING-025", "CLN-009", "CLN-012", "CLN-013",
+        )
+        for (sku in pieces) assertEquals("عدد", bySku.getValue(sku).unit, sku)
     }
 }

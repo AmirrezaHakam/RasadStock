@@ -51,6 +51,50 @@ class PilotViewModelTest {
     }
 
     @Test
+    fun twoSleeveTapsSubmitFiftyBaseUnits() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val preset = repo.addUnitPreset("item-cup", "۱ اسلیو (۲۵ عددی)", 25.0).getOrThrow()
+        repo.signIn("supervisor@demo.local", "pass").getOrThrow()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = vm.uiState.value.catalog.first { it.id == preset.itemId }
+        val sleeve = item.presets.single { it.id == preset.id }
+        vm.addPresetToDraft(item, sleeve)
+        vm.addPresetToDraft(item, sleeve)
+        assertEquals(50.0, vm.uiState.value.supervisorDraft.draftLines.single().quantityBase)
+
+        vm.submitDispatch()
+        advanceUntilIdle()
+
+        val movement = repo.getRecentDispatches().getOrThrow().single().lines.single()
+        assertEquals(MovementType.WITHDRAWAL, movement.movementType)
+        assertEquals(-50.0, movement.deltaBase)
+    }
+
+    @Test
+    fun catalogEditorAddsAndDeletesQuickCountPresets() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = vm.uiState.value.admin.items.first { it.id == "item-cup" }
+        vm.beginEditCatalogItem(item)
+        vm.setPresetLabel("  ۱ اسلیو  ")
+        vm.setPresetMultiplier("۲۵")
+        vm.addCatalogPreset()
+        advanceUntilIdle()
+
+        val added = assertNotNull(vm.uiState.value.admin.editor).presets.single { it.label == "۱ اسلیو" }
+        assertEquals(25.0, added.multiplierToBase)
+        assertTrue(vm.uiState.value.catalog.single { it.id == item.id }.presets.contains(added))
+
+        vm.deleteCatalogPreset(added.id)
+        advanceUntilIdle()
+
+        assertEquals(item.presets, assertNotNull(vm.uiState.value.admin.editor).presets)
+        assertEquals(item.presets, repo.getAdminCatalog().getOrThrow().single { it.id == item.id }.presets)
+    }
+
+    @Test
     fun shiftOptionsOnlyAllowMorningAndNight() = runTest {
         val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_STAFF)
         val vm = PilotViewModel(repo, this)

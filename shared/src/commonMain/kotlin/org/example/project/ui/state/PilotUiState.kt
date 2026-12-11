@@ -6,6 +6,7 @@ import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.ShiftDispatchRecord
 import org.example.project.domain.model.StockStatus
+import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.model.UserProfile
 import org.example.project.domain.model.UserSession
 
@@ -58,7 +59,13 @@ data class CatalogEditorState(
     val category: String = DEFAULT_CATEGORY,
     val isActive: Boolean = true,
     val isSaving: Boolean = false,
+    val presets: List<UnitPreset> = emptyList(),
+    val presetLabel: String = "",
+    val presetMultiplier: String = "",
+    val presetError: String? = null,
+    val isChangingPresets: Boolean = false,
 ) {
+    val isBusy: Boolean get() = isSaving || isChangingPresets
     val isEditing: Boolean get() = itemId != null
 
     companion object {
@@ -90,6 +97,10 @@ data class AdminInventoryActions(
     val onMinStockChange: (String) -> Unit,
     val onCategoryChange: (String) -> Unit,
     val onActiveChange: (Boolean) -> Unit,
+    val onPresetLabelChange: (String) -> Unit,
+    val onPresetMultiplierChange: (String) -> Unit,
+    val onAddPreset: () -> Unit,
+    val onDeletePreset: (String) -> Unit,
     val onImportTextChange: (String) -> Unit,
     val onParseImport: () -> Unit,
     val onCommitImport: () -> Unit,

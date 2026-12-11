@@ -328,6 +328,24 @@ class PilotViewModel(
         persistDraft()
     }
 
+    fun decreaseDraftQuantity(itemId: String) {
+        val draft = _uiState.value.supervisorDraft
+        if (draft.isSubmitting || draft.restored || draft.draftLines.none { it.itemId == itemId }) return
+        _uiState.update { state ->
+            val lines = state.supervisorDraft.draftLines.mapNotNull { line ->
+                if (line.itemId != itemId) return@mapNotNull line
+                val remaining = line.quantityBase - 1
+                if (remaining <= 0) null
+                else line.copy(
+                    quantityBase = remaining,
+                    displaySummary = "${toPersianDigits(formatQuantity(remaining))} ${line.baseUnit}",
+                )
+            }
+            state.copy(supervisorDraft = state.supervisorDraft.copy(draftLines = lines))
+        }
+        persistDraft()
+    }
+
     fun removeDraftLine(itemId: String) {
         val draft = _uiState.value.supervisorDraft
         if (draft.isSubmitting || draft.restored) return
@@ -538,6 +556,7 @@ class PilotViewModel(
                         minStock = formatQuantity(item.safetyStockBase),
                         category = item.category.ifBlank { CatalogEditorState.DEFAULT_CATEGORY },
                         isActive = item.isActive,
+                        presets = item.presets,
                     ),
                     lastCommitCount = null,
                 ),
@@ -567,8 +586,70 @@ class PilotViewModel(
 
     fun setEditorActive(value: Boolean) = updateCatalogEditor { it.copy(isActive = value) }
 
+    fun setPresetLabel(value: String) = updateCatalogEditor { it.copy(presetLabel = value, presetError = null) }
+
+    fun setPresetMultiplier(value: String) = updateCatalogEditor {
+        it.copy(presetMultiplier = value, presetError = null)
+    }
+
+    fun addCatalogPreset() {
+        val editor = _uiState.value.admin.editor ?: return
+        val label = editor.presetLabel.trim()
+        val multiplier = parsePositiveNumber(editor.presetMultiplier)
+        if (label.isBlank() || multiplier == null) {
+            updateCatalogEditor { it.copy(presetError = "نام پریست و ضریب بیشتر از صفر را وارد کنید.") }
+            return
+        }
+        changeCatalogPresets(editor, clearFields = true) { itemId ->
+            repository.addUnitPreset(itemId, label, multiplier).map { editor.presets + it }
+        }
+    }
+
+    fun deleteCatalogPreset(presetId: String) {
+        val editor = _uiState.value.admin.editor ?: return
+        changeCatalogPresets(editor, clearFields = false) { itemId ->
+            repository.deleteUnitPreset(itemId, presetId).map { editor.presets.filterNot { it.id == presetId } }
+        }
+    }
+
+    private fun changeCatalogPresets(
+        editor: CatalogEditorState,
+        clearFields: Boolean,
+        change: suspend (String) -> Result<List<UnitPreset>>,
+    ) {
+        val itemId = editor.itemId ?: return
+        if (editor.isBusy) return
+        updateCatalogEditor { it.copy(isChangingPresets = true, presetError = null) }
+        scope.launch {
+            val result = change(itemId)
+            _uiState.update { state ->
+                val current = state.admin.editor
+                if (current?.itemId != itemId || !current.isChangingPresets) return@update state
+                val presets = result.getOrElse {
+                    return@update state.copy(admin = state.admin.copy(editor = current.copy(
+                        isChangingPresets = false,
+                        presetError = "ذخیره تغییرات پریست ناموفق بود.",
+                    )))
+                }
+                state.copy(
+                    catalog = state.catalog.map { if (it.id == itemId) it.copy(presets = presets) else it },
+                    admin = state.admin.copy(
+                        items = state.admin.items.map { if (it.id == itemId) it.copy(presets = presets) else it },
+                        editor = current.copy(
+                            presets = presets,
+                            isChangingPresets = false,
+                            presetLabel = if (clearFields) "" else current.presetLabel,
+                            presetMultiplier = if (clearFields) "" else current.presetMultiplier,
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
     fun saveCatalogEditor() {
         val editor = _uiState.value.admin.editor ?: return
+        if (editor.isBusy) return
         val minStock = parseNonNegativeNumber(editor.minStock)
         if (minStock == null) {
             _uiState.update { it.copy(errorMessage = "حداقل موجودی معتبر نیست.") }
