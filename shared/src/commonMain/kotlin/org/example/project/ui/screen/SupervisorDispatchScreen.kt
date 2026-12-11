@@ -1,6 +1,9 @@
 package org.example.project.ui.screen
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -55,7 +58,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +79,7 @@ import org.example.project.ui.components.AppIcons
 import org.example.project.ui.components.AppTopBar
 import org.example.project.ui.components.InlineFeedbackBanner
 import org.example.project.ui.components.RasadCard
+import org.example.project.ui.components.RasadSegmentedSelector
 import org.example.project.ui.state.SupervisorDraftState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,6 +104,7 @@ fun SupervisorDispatchScreen(
     onNoteChange: (String) -> Unit,
     onSubmit: () -> Unit,
     onClearMessages: () -> Unit,
+    shiftHeader: @Composable () -> Unit = {},
 ) {
     val customInputs = remember { mutableStateMapOf<String, String>() }
     var showMobileDraftSheet by remember { mutableStateOf(false) }
@@ -135,6 +141,7 @@ fun SupervisorDispatchScreen(
                     .widthIn(max = 1240.dp)
                     .fillMaxSize(),
             ) {
+                shiftHeader()
                 val bannerMessage = errorMessage ?: successMessage
                 if (bannerMessage != null) {
                     InlineFeedbackBanner(
@@ -404,6 +411,7 @@ private fun CatalogWorkspaceColumn(
                             customValue = customInputs[item.id] ?: "",
                             onCustomValueChange = { customInputs[item.id] = it },
                             onAddPreset = { preset -> onAddPreset(item, preset) },
+                            onAddOne = { onAddCustom(item, "1") },
                             onAddCustom = {
                                 val raw = customInputs[item.id].orEmpty().ifBlank { "1" }
                                 onAddCustom(item, raw)
@@ -429,6 +437,7 @@ private fun CatalogWorkspaceColumn(
                     customValue = customInputs[item.id] ?: "",
                     onCustomValueChange = { customInputs[item.id] = it },
                     onAddPreset = { preset -> onAddPreset(item, preset) },
+                    onAddOne = { onAddCustom(item, "1") },
                     onAddCustom = {
                         val raw = customInputs[item.id].orEmpty().ifBlank { "1" }
                         onAddCustom(item, raw)
@@ -450,42 +459,12 @@ internal fun ShiftSegmentedSelector(
     selectedShift: String,
     onShiftChange: (String) -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            SupervisorDraftState.SHIFT_OPTIONS.forEach { option ->
-                val isSelected = selectedShift == option
-                Surface(
-                    onClick = { onShiftChange(option) },
-                    shape = RoundedCornerShape(9.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    contentColor = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = option,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
-    }
+    RasadSegmentedSelector(
+        options = SupervisorDraftState.SHIFT_OPTIONS,
+        selected = selectedShift,
+        label = { it },
+        onSelect = onShiftChange,
+    )
 }
 
 @Composable
@@ -522,11 +501,13 @@ private fun CatalogItemCard(
     onCustomValueChange: (String) -> Unit,
     onAddPreset: (UnitPreset) -> Unit,
     onAddCustom: () -> Unit,
+    onAddOne: () -> Unit,
     onRemoveFromDraft: () -> Unit,
     onDecreaseQuantity: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val statusColors = AppThemeTokens.statusColors
+    val haptics = LocalHapticFeedback.current
     var feedbackTick by remember(item.id) { mutableStateOf(0) }
     var showAddedFeedback by remember(item.id) { mutableStateOf(false) }
 
@@ -540,120 +521,57 @@ private fun CatalogItemCard(
 
     RasadCard(
         modifier = modifier,
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Text(item.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = item.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    AnimatedVisibility(
-                        visible = showAddedFeedback,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = statusColors.healthyContent,
-                            contentColor = Color.White,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                                Text(
-                                    text = "اضافه شد",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
-                    }
-                }
-                Text(
-                    text = "واحد پایه: ${item.baseUnit}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (draftLine != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = statusColors.healthyContainer,
-                            contentColor = statusColors.healthyContent,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-                        ) {
-                            Text(
-                                text = "در رسید: ${toPersianDigits(formatQuantity(draftLine.quantityBase))} ${item.baseUnit}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            )
-                        }
-
-                        Surface(
-                            onClick = {
-                                showAddedFeedback = false
-                                onRemoveFromDraft()
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
-                            contentColor = MaterialTheme.colorScheme.error,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
-                        ) {
-                            Box(
-                                modifier = Modifier.size(32.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Delete,
-                                    contentDescription = "حذف از رسید",
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.width(8.dp))
+            Text("واحد پایه: ${item.baseUnit}", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ) {
-                Text(
-                    text = item.category,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+                Text(item.category, Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            if (draftLine != null) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = statusColors.healthyContainer,
+                    contentColor = statusColors.healthyContent,
+                ) {
+                    Row(
+                        Modifier.padding(start = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        AnimatedVisibility(showAddedFeedback, enter = fadeIn(), exit = fadeOut()) {
+                            Icon(AppIcons.Check, "اضافه شد", Modifier.size(14.dp))
+                        }
+                        Text(
+                            "در رسید: ${toPersianDigits(formatQuantity(draftLine.quantityBase))} ${item.baseUnit}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        IconButton(
+                            onClick = onRemoveFromDraft,
+                            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(AppIcons.Delete, "حذف از رسید", Modifier.size(16.dp))
+                        }
+                    }
+                }
             }
         }
 
         if (item.presets.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -661,6 +579,7 @@ private fun CatalogItemCard(
                 item.presets.forEach { preset ->
                     Surface(
                         onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             feedbackTick++
                             onAddPreset(preset)
                         },
@@ -690,7 +609,7 @@ private fun CatalogItemCard(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -707,6 +626,16 @@ private fun CatalogItemCard(
             OutlinedTextField(
                 value = customValue,
                 onValueChange = onCustomValueChange,
+                trailingIcon = if (customValue.isNotBlank()) {
+                    {
+                        IconButton(onClick = {
+                            if (parsePositiveNumber(customValue) != null) feedbackTick++
+                            onAddCustom()
+                        }) {
+                            Icon(AppIcons.Check, "افزودن مقدار دلخواه", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                } else null,
                 placeholder = {
                     Text(
                         text = "مقدار (${item.baseUnit})",
@@ -729,25 +658,17 @@ private fun CatalogItemCard(
 
             Surface(
                 onClick = {
-                    if (customValue.isBlank() || parsePositiveNumber(customValue) != null) {
-                        feedbackTick++
-                    }
-                    onAddCustom()
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    feedbackTick++
+                    onAddOne()
                 },
+                modifier = Modifier.semantics { contentDescription = "افزودن یک ${item.baseUnit}" },
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             ) {
-                Box(
-                    modifier = Modifier.size(48.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Add,
-                        contentDescription = if (customValue.isBlank()) "افزودن یک ${item.baseUnit}"
-                        else "افزودن مقدار دلخواه",
-                        modifier = Modifier.size(20.dp),
-                    )
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Text("\u2066+۱\u2069", style = MaterialTheme.typography.titleMedium)
                 }
             }
         }
@@ -996,19 +917,25 @@ private fun MobileStickyDraftBar(
                     text = "مشاهده رسید",
                     style = MaterialTheme.typography.labelLarge,
                 )
-                if (lineCount > 0) {
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color.White.copy(alpha = 0.22f),
-                        contentColor = Color.White,
-                    ) {
-                        Text(
-                            text = toPersianDigits(lineCount.toString()),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
+                AnimatedContent(
+                    targetState = lineCount,
+                    transitionSpec = { fadeIn(tween(130)) togetherWith fadeOut(tween(90)) },
+                    label = "Draft item count",
+                ) { count ->
+                    if (count > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f),
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ) {
+                            Text(
+                                text = toPersianDigits(count.toString()),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
                     }
                 }
             }

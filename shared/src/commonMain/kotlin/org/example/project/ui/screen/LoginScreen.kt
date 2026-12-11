@@ -36,7 +36,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -46,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import org.example.project.ui.components.AppIcons
 import org.example.project.ui.components.RasadCard
 import org.example.project.ui.components.RasadClickableCard
+import org.example.project.ui.components.RasadSegmentedSelector
 
 private enum class LoginRoleTab(val label: String) {
     SUPERVISOR("مسئول شیفت"),
@@ -191,43 +191,13 @@ private fun RoleTabSwitcher(
     enabled: Boolean,
     onSelectTab: (LoginRoleTab) -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            LoginRoleTab.entries.forEach { tab ->
-                val isSelected = selectedTab == tab
-                Surface(
-                    onClick = { onSelectTab(tab) },
-                    enabled = enabled,
-                    shape = RoundedCornerShape(9.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    contentColor = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
-    }
+    RasadSegmentedSelector(
+        options = LoginRoleTab.entries,
+        selected = selectedTab,
+        label = { it.label },
+        onSelect = onSelectTab,
+        enabled = enabled,
+    )
 }
 
 @Composable

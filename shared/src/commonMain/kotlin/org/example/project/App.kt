@@ -43,8 +43,9 @@ fun App(
                 when {
                     !session.isAdmin -> {
                         key(session.profile.id, session.activeBranchId) {
-                            ShiftWorkspace(session, repository, viewModel, state.supervisorDraft, state.errorMessage) {
+                            ShiftWorkspace(session, repository, viewModel, state.supervisorDraft, state.errorMessage) { shiftHeader ->
                                 SupervisorDispatchScreen(
+                                    shiftHeader = shiftHeader,
                                     userName = session.profile.fullName,
                                     branchName = session.activeBranch?.name,
                                     catalog = viewModel.filteredCatalog(),

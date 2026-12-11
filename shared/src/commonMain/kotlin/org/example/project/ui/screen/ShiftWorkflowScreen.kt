@@ -1,32 +1,52 @@
 package org.example.project.ui.screen
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.example.project.data.InventoryRepository
 import org.example.project.domain.model.*
 import org.example.project.domain.util.*
+import org.example.project.theme.AppThemeTokens
+import org.example.project.ui.components.AppIcons
+import org.example.project.ui.components.RasadCard
+import org.example.project.ui.components.RasadClickableCard
+import org.example.project.ui.components.rasadFieldColors
 import org.example.project.ui.state.PilotViewModel
 import org.example.project.ui.state.SupervisorDraftState
 
 @Composable
 internal fun ShiftWorkspace(
     session: UserSession, repository: InventoryRepository, vm: PilotViewModel,
-    draft: SupervisorDraftState, error: String?, content: @Composable () -> Unit,
+    draft: SupervisorDraftState, error: String?,
+    content: @Composable (shiftHeader: @Composable () -> Unit) -> Unit,
 ) {
     val branch = session.activeBranchId
     if (branch == null) {
-        Text("شعبه فعال در دسترس نیست.")
-        TextButton(onClick = vm::signOut) { Text("خروج") }
+        GateCanvas {
+            Text("شعبه فعال در دسترس نیست.", style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = vm::signOut, shape = RoundedCornerShape(12.dp)) { Text("خروج") }
+        }
         return
     }
     val now by produceState(localShiftTime()) {
@@ -43,7 +63,10 @@ internal fun ShiftWorkspace(
         vm.restoreShift(session.profile.id, branch, date, period)
         ready = true
     }
-    if (!ready) return
+    if (!ready) {
+        GateCanvas { ShiftSkeleton() }
+        return
+    }
     val current = draft.context
     if (current == null || changing) {
         var selected by remember(current) { mutableStateOf(current?.supervisorId) }
@@ -65,97 +88,178 @@ internal fun ShiftWorkspace(
         }
         val person = choices.firstOrNull { it.id == selected }
         val canConfirm = if (substituteSelected) customName.isNotBlank() else person != null
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.widthIn(max = 540.dp).fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("ثبت سریع", style = MaterialTheme.typography.headlineSmall)
-                Text(formatShiftDate(date) + " • " + formatShiftTime(now))
-                Text("نام سرشیفت", style = MaterialTheme.typography.titleMedium)
-                choices.forEach { supervisor ->
-                    FilterChip(
-                        selected = selected == supervisor.id,
-                        onClick = {
-                            selected = supervisor.id
+        GateCanvas {
+            Column(
+                Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                        Icon(AppIcons.Warehouse, null, Modifier.padding(10.dp).size(24.dp),
+                            tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Text("ثبت سریع حواله", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    TextButton(
+                        onClick = { if (changing) changing = false else vm.signOut() },
+                        shape = RoundedCornerShape(12.dp),
+                    ) { Text(if (changing) "بازگشت" else "خروج") }
+                }
+                ShiftPill(formatShiftDate(date) + " • " + formatShiftTime(now), icon = AppIcons.History)
+                Text("نام سرشیفت", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (loading) ShiftSkeleton() else {
+                        SupervisorGrid(choices, selected) { id ->
+                            selected = id
                             substituteSelected = false
-                        },
-                        label = { Text(supervisor.fullName) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        }
+                        if (choices.isEmpty()) {
+                            Text(
+                                if (loadError) "دریافت نام سرشیفت‌ها ناموفق بود." else "برای این شعبه سرشیفت فعالی ثبت نشده است.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(onClick = { reload++ }, shape = RoundedCornerShape(10.dp)) { Text("تلاش دوباره") }
+                        }
+                    }
+                    SupervisorChoice(
+                        "غیبت سرشیفت (ثبت نام جایگزین)", substituteSelected, Modifier.fillMaxWidth(),
+                        tonal = true, onClick = { selected = null; substituteSelected = true },
                     )
                 }
-                FilterChip(
-                    selected = substituteSelected,
-                    onClick = {
-                        selected = null
-                        substituteSelected = true
-                    },
-                    label = { Text("غیبت سرشیفت (ثبت نام جایگزین)") },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                )
                 if (substituteSelected) {
                     OutlinedTextField(
-                        value = customName,
-                        onValueChange = { customName = it },
-                        label = { Text("نام و نام خانوادگی ثبت‌کننده") },
-                        singleLine = true,
+                        value = customName, onValueChange = { customName = it },
+                        label = { Text("نام و نام خانوادگی ثبت‌کننده") }, singleLine = true,
+                        shape = RoundedCornerShape(12.dp), colors = rasadFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                if (loading) CircularProgressIndicator()
-                else if (choices.isEmpty()) {
-                    Text(if (loadError) "دریافت نام سرشیفت‌ها ناموفق بود." else "برای این شعبه سرشیفت فعالی ثبت نشده است.")
-                    TextButton(onClick = { reload++ }) { Text("تلاش دوباره") }
-                }
                 ShiftSegmentedSelector(slot.label) { label -> slot = ShiftSlot.entries.first { it.label == label } }
-                if (changing && draft.draftLines.isNotEmpty()) Text("اقلام پیش‌نویس به شیفت انتخاب‌شده منتقل می‌شوند.")
-                if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
-            }
-            Button(onClick = {
-                val name = if (substituteSelected) customName.trim() else person?.fullName.orEmpty()
-                if (name.isNotBlank()) {
-                    vm.confirmShift(ActiveShiftContext(branch, date, slot, person?.id, name, period))
-                    changing = false
+                if (changing && draft.draftLines.isNotEmpty()) {
+                    Text("اقلام پیش‌نویس به شیفت انتخاب‌شده منتقل می‌شوند.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            }, enabled = canConfirm, modifier = Modifier.widthIn(max = 540.dp).fillMaxWidth()) {
-                Text("تأیید و شروع ثبت (${slot.label})")
+                error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             }
-            TextButton(onClick = { if (changing) changing = false else vm.signOut() }) {
-                Text(if (changing) "بازگشت" else "خروج")
-            }
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = {
+                    val name = if (substituteSelected) customName.trim() else person?.fullName.orEmpty()
+                    if (name.isNotBlank()) {
+                        vm.confirmShift(ActiveShiftContext(branch, date, slot, person?.id, name, period))
+                        changing = false
+                    }
+                },
+                enabled = canConfirm, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+            ) { Text("تأیید و شروع ثبت (${slot.label})", style = MaterialTheme.typography.labelLarge) }
         }
         return
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        AssistChip(onClick = { changing = true }, enabled = !draft.isSubmitting && !draft.restored,
-            modifier = Modifier.padding(horizontal = 16.dp),
-            label = { Text("${current.supervisorName} • ${current.shiftSlot.label} • تغییر") })
-        if (draft.restored) {
-            OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("پیش‌نویس ذخیره‌نشده بازیابی شد")
-                    Text(formatShiftDate(current.shiftDateIso) + " • " + current.shiftSlot.label)
-                    Row {
-                        Button(onClick = vm::resumeDraft) { Text("ادامه ثبت") }
-                        TextButton(onClick = vm::discardDraft) { Text("کنار گذاشتن پیش‌نویس") }
+    content {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(AppIcons.Person, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(current.supervisorName, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    ShiftBadge(current.shiftSlot)
+                    TextButton(
+                        onClick = { changing = true }, enabled = !draft.isSubmitting && !draft.restored,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.textButtonColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) { Text("تغییر") }
+                }
+            }
+            if (draft.restored) RestoredDraftNotice(current, vm::resumeDraft, vm::discardDraft)
+        }
+    }
+}
+
+@Composable
+private fun GateCanvas(content: @Composable ColumnScope.() -> Unit) {
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding().imePadding().padding(16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        RasadCard(Modifier.widthIn(max = 480.dp).fillMaxWidth(), contentPadding = PaddingValues(20.dp), content = content)
+    }
+}
+
+@Composable
+private fun SupervisorGrid(choices: List<ShiftSupervisor>, selected: String?, onSelect: (String) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth < 280.dp) 1 else 2
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            choices.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { lead ->
+                        SupervisorChoice(lead.fullName, lead.id == selected, Modifier.weight(1f)) { onSelect(lead.id) }
                     }
+                    if (row.size < columns) Spacer(Modifier.weight(1f))
                 }
             }
         }
-        Box(Modifier.weight(1f)) { content() }
     }
+}
 
+@Composable
+private fun SupervisorChoice(
+    name: String, selected: Boolean, modifier: Modifier, tonal: Boolean = false, onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        selected = selected, onClick = onClick, modifier = modifier, shape = RoundedCornerShape(12.dp),
+        color = when { selected -> colors.primaryContainer; tonal -> colors.surfaceVariant; else -> colors.surface },
+        contentColor = if (selected) colors.primary else colors.onSurface,
+        border = BorderStroke(1.dp, if (selected || tonal) colors.outline else colors.outlineVariant),
+    ) {
+        Row(
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(if (selected) AppIcons.Check else AppIcons.Person, null, Modifier.size(18.dp))
+            Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun RestoredDraftNotice(context: ActiveShiftContext, onResume: () -> Unit, onDiscard: () -> Unit) {
+    val status = AppThemeTokens.statusColors
+    RasadCard(
+        Modifier.fillMaxWidth(), containerColor = status.lowContainer,
+        borderColor = status.lowContent.copy(alpha = 0.35f), contentPadding = PaddingValues(12.dp),
+    ) {
+        Metadata(AppIcons.Warning, "پیش‌نویس ذخیره‌نشده بازیابی شد", status.lowContent)
+        Text(formatShiftDate(context.shiftDateIso) + " • " + context.shiftSlot.label,
+            style = MaterialTheme.typography.bodySmall, color = status.lowContent)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = onResume, shape = RoundedCornerShape(12.dp)) { Text("ادامه ثبت") }
+            TextButton(onClick = onDiscard, shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = status.lowContent)) { Text("کنار گذاشتن") }
+        }
+    }
 }
 
 @Composable
 internal fun SupervisorDirectory(repository: InventoryRepository, branch: String) {
-    var names by remember { mutableStateOf(emptyList<ShiftSupervisor>()) }
-    var name by remember { mutableStateOf("") }
+    var expanded by rememberSaveable(branch) { mutableStateOf(false) }
+    var names by remember(branch) { mutableStateOf<List<ShiftSupervisor>?>(null) }
+    var name by rememberSaveable(branch) { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(revision) {
-        repository.supervisors(branch).onSuccess { names = it }.onFailure { error = "دریافت فهرست ناموفق بود." }
+    LaunchedEffect(branch, revision) {
+        repository.supervisors(branch).onSuccess { names = it; error = null }
+            .onFailure { error = "دریافت فهرست ناموفق بود." }
     }
     fun change(action: suspend () -> Result<Unit>) {
         busy = true
@@ -165,34 +269,64 @@ internal fun SupervisorDirectory(repository: InventoryRepository, branch: String
             busy = false
         }
     }
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("سرشیفت‌های شعبه", style = MaterialTheme.typography.titleMedium)
-            names.forEach { person ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(person.fullName, Modifier.weight(1f))
-                    TextButton(enabled = !busy, onClick = { change { repository.deactivateSupervisor(branch, person.id) } }) {
-                        Text("غیرفعال کردن")
-                    }
+
+    RasadCard(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("سرشیفت‌های شعبه", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                names?.let { ShiftPill(toPersianDigits(it.size.toString()) + " سرشیفت فعال") }
+            }
+            TextButton(onClick = { expanded = !expanded }, shape = RoundedCornerShape(8.dp)) {
+                Text(if (expanded) "بستن" else "باز کردن")
+                Spacer(Modifier.width(4.dp))
+                Icon(if (expanded) AppIcons.ChevronUp else AppIcons.ChevronDown, null, Modifier.size(16.dp))
+            }
+        }
+        if (expanded) {
+            Spacer(Modifier.height(8.dp))
+            if (names == null && error == null) ShiftSkeleton()
+            names.orEmpty().forEach { person ->
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(AppIcons.Person, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(person.fullName, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(
+                        enabled = !busy, onClick = { change { repository.deactivateSupervisor(branch, person.id) } },
+                        shape = RoundedCornerShape(8.dp),
+                    ) { Text("غیرفعال") }
                 }
             }
-            OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("نام سرشیفت") })
-            Button(enabled = name.isNotBlank() && !busy, onClick = {
-                val value = name.trim()
-                change { repository.addSupervisor(branch, value) }
-            }) { Text("افزودن سرشیفت") }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it }, singleLine = true,
+                    label = { Text("نام سرشیفت") }, shape = RoundedCornerShape(12.dp),
+                    colors = rasadFieldColors(), modifier = Modifier.weight(1f),
+                )
+                Button(
+                    enabled = name.isNotBlank() && !busy, shape = RoundedCornerShape(12.dp),
+                    onClick = {
+                        val value = name.trim()
+                        change { repository.addSupervisor(branch, value) }
+                    },
+                ) { Text("افزودن") }
+            }
+            error?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = { revision++ }, shape = RoundedCornerShape(8.dp)) { Text("تلاش دوباره") }
+            }
         }
     }
 }
 
 @Composable
 internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, refreshing: Boolean) {
-    var lists by remember { mutableStateOf(emptyList<ShiftList>()) }
+    var lists by remember(branch) { mutableStateOf(emptyList<ShiftList>()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
-    LaunchedEffect(refreshing, retry) {
+    LaunchedEffect(branch, refreshing, retry) {
         loading = true
         val result = repository.shiftLists(branch)
         result.onSuccess { lists = it }
@@ -200,41 +334,127 @@ internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, r
         loading = false
     }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            when {
-                loading -> CircularProgressIndicator()
-                error -> TextButton(onClick = { retry++ }) { Text("دریافت فهرست ناموفق بود • تلاش دوباره") }
-                lists.isEmpty() -> Text("هنوز حواله‌ای ثبت نشده است.")
-            }
-        }
-        items(lists, key = { it.date + it.slot.name }) { list ->
-            var expanded by remember { mutableStateOf(false) }
-            OutlinedCard(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SuggestionChip(onClick = { expanded = !expanded }, label = { Text(list.slot.label) })
-                    Text("نام سرشیفت: " + list.supervisorName.ifBlank { "ثبت نشده" })
-                    Text("تاریخ شمسی: " + formatShiftDate(list.date))
-                    val updated = parseInstantOrNull(list.lastUpdated)?.let { localShiftTime(it) }
-                    if (updated != null) Text("آخرین بروزرسانی: " + formatShiftDate(updated.date.toString()) + " • " + formatShiftTime(updated))
-                    Text(toPersianDigits(list.submissions.toString()) + " حواله • " + toPersianDigits(list.itemCount.toString()) + " کالا")
-                    if (expanded) {
-                        var details by remember(list) { mutableStateOf<List<ShiftItem>?>(null) }
-                        var failed by remember(list) { mutableStateOf(false) }
-                        var attempt by remember { mutableIntStateOf(0) }
-                        LaunchedEffect(list, attempt) {
-                            failed = false
-                            repository.shiftItems(list).onSuccess { details = it }.onFailure { failed = true }
-                        }
-                        when {
-                            failed -> TextButton(onClick = { attempt++ }) { Text("تلاش دوباره") }
-                            details == null -> CircularProgressIndicator()
-                            else -> details.orEmpty().forEach {
-                                Text("${it.name} • ${toPersianDigits(formatQuantity(it.quantity))} ${it.unit}")
-                            }
-                        }
+        if (loading && lists.isEmpty()) {
+            items(3) { RasadCard(Modifier.fillMaxWidth()) { ShiftSkeleton() } }
+        } else if (error || (!loading && lists.isEmpty())) {
+            item {
+                RasadCard(Modifier.fillMaxWidth()) {
+                    if (error) {
+                        Text("دریافت فهرست ناموفق بود.", style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { retry++ }, shape = RoundedCornerShape(8.dp)) { Text("تلاش دوباره") }
+                    } else {
+                        Text("هنوز حواله‌ای ثبت نشده است.", style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
+        items(lists, key = { it.date + it.slot.name }) { list -> ConsolidatedShiftCard(list, repository) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ConsolidatedShiftCard(list: ShiftList, repository: InventoryRepository) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    RasadClickableCard(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ShiftBadge(list.slot)
+                    ShiftPill(formatShiftDate(list.date))
+                    ShiftPill(toPersianDigits(list.submissions.toString()) + " حواله • " +
+                        toPersianDigits(list.itemCount.toString()) + " کالا")
+                }
+                Icon(if (expanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
+                    if (expanded) "بستن اقلام" else "نمایش اقلام", Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Metadata(AppIcons.Person, "نام سرشیفت: " + list.supervisorName.ifBlank { "ثبت نشده" })
+                val updated = remember(list.lastUpdated) { parseInstantOrNull(list.lastUpdated)?.let { localShiftTime(it) } }
+                updated?.let {
+                    Metadata(AppIcons.History, "آخرین بروزرسانی: " + formatShiftDate(it.date.toString()) + " • " + formatShiftTime(it))
+                }
+            }
+            if (expanded) {
+                HorizontalDivider(thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outlineVariant)
+                ConsolidatedItems(list, repository)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConsolidatedItems(list: ShiftList, repository: InventoryRepository) {
+    var details by remember(list) { mutableStateOf<List<ShiftItem>?>(null) }
+    var failed by remember(list) { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(list, attempt) {
+        failed = false
+        repository.shiftItems(list).onSuccess { details = it }.onFailure { failed = true }
+    }
+    when {
+        failed -> TextButton(onClick = { attempt++ }, shape = RoundedCornerShape(8.dp)) { Text("تلاش دوباره") }
+        details == null -> ShiftSkeleton()
+        else -> details.orEmpty().forEach { item ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(item.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(toPersianDigits(formatQuantity(item.quantity)) + " " + item.unit,
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShiftBadge(slot: ShiftSlot) {
+    val colors = MaterialTheme.colorScheme
+    val morning = slot == ShiftSlot.MORNING
+    ShiftPill(slot.label, if (morning) colors.primaryContainer else colors.secondaryContainer,
+        if (morning) colors.primary else colors.onSecondaryContainer)
+}
+
+@Composable
+private fun ShiftPill(
+    label: String, container: Color = MaterialTheme.colorScheme.surfaceVariant,
+    foreground: Color = MaterialTheme.colorScheme.onSurfaceVariant, icon: ImageVector? = null,
+) {
+    Surface(shape = RoundedCornerShape(50), color = container, contentColor = foreground) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            icon?.let { Icon(it, null, Modifier.size(14.dp)) }
+            Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun Metadata(icon: ImageVector, label: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(icon, null, Modifier.size(16.dp), tint = color)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = color)
+    }
+}
+
+@Composable
+private fun ShiftSkeleton() {
+    Column(
+        Modifier.fillMaxWidth().semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Surface(modifier = Modifier.fillMaxWidth(0.65f).height(24.dp), shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant) {}
+        Surface(modifier = Modifier.fillMaxWidth(0.85f).height(16.dp), shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant) {}
     }
 }

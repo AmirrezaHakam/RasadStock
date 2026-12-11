@@ -80,6 +80,7 @@ import org.example.project.ui.components.AppTopBar
 import org.example.project.ui.components.BranchSelector
 import org.example.project.ui.components.InlineFeedbackBanner
 import org.example.project.ui.components.RasadCard
+import org.example.project.ui.components.RasadSegmentedSelector
 import org.example.project.ui.components.StatusBadge
 import org.example.project.ui.state.AdminInventoryActions
 import org.example.project.ui.state.AdminInventoryState
@@ -199,12 +200,18 @@ fun ManagerDashboardScreen(
                     )
 
                     1 -> {
-                        var showHistory by rememberSaveable { mutableStateOf(false) }
-                        TextButton(onClick = { showHistory = !showHistory }) {
-                            Text(if (showHistory) "فهرست تجمیعی شیفت‌ها" else "مشاهده حواله‌های جداگانه")
+                        var feed by rememberSaveable { mutableStateOf(DispatchFeedMode.CONSOLIDATED) }
+                        RasadSegmentedSelector(
+                            options = DispatchFeedMode.entries,
+                            selected = feed,
+                            label = { it.label },
+                            onSelect = { feed = it },
+                            modifier = Modifier.padding(horizontal = horizontal, vertical = 4.dp),
+                        )
+                        when (feed) {
+                            DispatchFeedMode.CONSOLIDATED -> shiftFeed()
+                            DispatchFeedMode.INDIVIDUAL -> DispatchFeedTab(dispatches, summary, isLoading, horizontal)
                         }
-                        if (showHistory) DispatchFeedTab(dispatches, summary, isLoading, horizontal)
-                        else shiftFeed()
                     }
 
                     2 -> OrderTab(
@@ -241,6 +248,11 @@ fun ManagerDashboardScreen(
             }
         }
     }
+}
+
+private enum class DispatchFeedMode(val label: String) {
+    CONSOLIDATED("فهرست تجمیعی شیفت‌ها"),
+    INDIVIDUAL("حواله‌های جداگانه"),
 }
 
 private data class ManagerTab(val label: String, val icon: ImageVector)

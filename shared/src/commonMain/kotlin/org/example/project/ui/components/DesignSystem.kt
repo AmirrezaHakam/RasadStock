@@ -12,12 +12,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
@@ -25,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,15 +37,71 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.example.project.domain.model.Branch
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.util.toPersianLabel
 import org.example.project.theme.AppThemeTokens
-import org.example.project.theme.PineForest
 
 private val CardShape = RoundedCornerShape(14.dp)
+
+@Composable
+internal fun <T> RasadSegmentedSelector(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val colors = MaterialTheme.colorScheme
+    val rail = colors.surfaceVariant.copy(alpha = 0.6f)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = rail,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Row(
+            Modifier.selectableGroup().padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            options.forEach { option ->
+                val active = option == selected
+                Surface(
+                    selected = active,
+                    onClick = { onSelect(option) },
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (active) colors.primary else colors.surfaceVariant,
+                    contentColor = if (active) colors.onPrimary else colors.onSurfaceVariant,
+                ) {
+                    Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center) {
+                        Text(
+                            label(option),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rasadFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+)
 
 @Composable
 fun RasadCard(
@@ -193,8 +252,8 @@ fun AppTopBar(
     onLogout: () -> Unit,
 ) {
     Surface(
-        color = PineForest,
-        contentColor = Color.White,
+        color = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
         shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -219,8 +278,8 @@ fun AppTopBar(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Color.White.copy(alpha = 0.14f),
-                        contentColor = Color.White,
+                        color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.14f),
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                     ) {
                         Box(
                             modifier = Modifier.size(36.dp),
@@ -236,13 +295,13 @@ fun AppTopBar(
                     Text(
                         text = "رصد انبار",
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.inverseOnSurface,
                         maxLines = 1,
                     )
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = Color.White.copy(alpha = 0.16f),
-                        contentColor = Color.White,
+                        color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.16f),
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                     ) {
                         Text(
                             text = roleLabel,
@@ -267,13 +326,13 @@ fun AppTopBar(
                             Icon(
                                 imageVector = AppIcons.Person,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.8f),
+                                tint = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.8f),
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
                                 text = userName,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.92f),
+                                color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.92f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -284,8 +343,8 @@ fun AppTopBar(
                         onClick = onRefresh,
                         enabled = !isRefreshing,
                         colors = IconButtonDefaults.iconButtonColors(
-                            contentColor = Color.White,
-                            disabledContentColor = Color.White.copy(alpha = 0.5f),
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                            disabledContentColor = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.5f),
                         ),
                     ) {
                         Icon(
@@ -298,7 +357,7 @@ fun AppTopBar(
                     if (isCompact) {
                         IconButton(
                             onClick = onLogout,
-                            colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White),
+                            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.inverseOnSurface),
                         ) {
                             Icon(
                                 imageVector = AppIcons.Logout,
@@ -309,7 +368,7 @@ fun AppTopBar(
                     } else {
                         TextButton(
                             onClick = onLogout,
-                            colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.inverseOnSurface),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         ) {
@@ -359,7 +418,7 @@ fun InlineFeedbackBanner(
             Surface(
                 shape = CircleShape,
                 color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
-                contentColor = Color.White,
+                contentColor = if (isError) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSecondary,
             ) {
                 Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                     Icon(

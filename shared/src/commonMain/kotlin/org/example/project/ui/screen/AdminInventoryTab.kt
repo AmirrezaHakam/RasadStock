@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -44,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -59,6 +59,7 @@ import org.example.project.platform.pickTextFile
 import org.example.project.ui.components.AppIcons
 import org.example.project.ui.components.InlineFeedbackBanner
 import org.example.project.ui.components.RasadCard
+import org.example.project.ui.components.rasadFieldColors
 import org.example.project.ui.state.AdminInventoryActions
 import org.example.project.ui.state.AdminInventoryState
 import org.example.project.ui.state.CatalogEditorState
@@ -259,7 +260,7 @@ private fun ImportPanel(
                 minLines = 4,
                 maxLines = 8,
                 shape = RoundedCornerShape(10.dp),
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                textStyle = MaterialTheme.typography.bodySmall,
                 colors = OutlinedTextFieldDefaults.colors(
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                     focusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -392,7 +393,7 @@ private fun ImportHelp() {
             )
             Text(
                 text = "sku,name,unit,min_stock,is_active,category\nMILK-001,شیر پرچرب,میلی‌لیتر,5000,true,لبنیات",
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
@@ -710,7 +711,7 @@ private fun ActiveBadge(isActive: Boolean) {
 
 @Composable
 private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInventoryActions) {
-    HorizontalDivider()
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Text("واحدهای شمارش سریع (پریست)", style = MaterialTheme.typography.titleSmall)
     editor.presets.forEach { preset ->
         Row(
@@ -723,11 +724,14 @@ private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInvent
                 Text(
                     toPersianDigits(formatQuantity(preset.multiplierToBase)) + " در واحد پایه",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             TextButton(
                 onClick = { actions.onDeletePreset(preset.id) },
                 enabled = !editor.isBusy,
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text("حذف") }
         }
     }
@@ -736,6 +740,8 @@ private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInvent
         onValueChange = actions.onPresetLabelChange,
         label = { Text("نام پریست") },
         singleLine = true,
+        shape = RoundedCornerShape(10.dp),
+        colors = rasadFieldColors(),
         enabled = !editor.isBusy,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -745,17 +751,20 @@ private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInvent
         label = { Text("ضریب تبدیل به واحد پایه") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
+        shape = RoundedCornerShape(10.dp),
+        colors = rasadFieldColors(),
         enabled = !editor.isBusy,
         modifier = Modifier.fillMaxWidth(),
     )
     editor.presetError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     OutlinedButton(
         onClick = actions.onAddPreset,
+        shape = RoundedCornerShape(10.dp),
         enabled = !editor.isBusy && editor.presetLabel.isNotBlank() &&
             parsePositiveNumber(editor.presetMultiplier) != null,
     ) { Text("افزودن پریست") }
     if (editor.isChangingPresets) {
-        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
     }
 }
 
