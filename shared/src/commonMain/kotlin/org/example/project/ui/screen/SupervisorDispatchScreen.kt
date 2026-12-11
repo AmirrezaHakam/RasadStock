@@ -85,8 +85,6 @@ import org.example.project.ui.state.SupervisorDraftState
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SupervisorDispatchScreen(
-    userName: String,
-    branchName: String?,
     catalog: List<CatalogItem>,
     categories: List<String>,
     draft: SupervisorDraftState,
@@ -120,8 +118,7 @@ fun SupervisorDispatchScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             AppTopBar(
-                roleLabel = if (branchName.isNullOrBlank()) "مسئول شیفت" else "مسئول شیفت • $branchName",
-                userName = userName,
+                roleLabel = null,
                 isRefreshing = isCatalogLoading,
                 onRefresh = onRefresh,
                 onLogout = onLogout,
@@ -712,7 +709,7 @@ private fun CatalogItemCard(
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             ) {
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    Text("\u2066+۱\u2069", style = MaterialTheme.typography.titleMedium)
+                    Icon(imageVector = AppIcons.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -967,18 +964,20 @@ private fun MobileStickyDraftBar(
                     label = "Draft item count",
                 ) { count ->
                     if (count > 0) {
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f),
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ) {
-                            Text(
-                                text = toPersianDigits(count.toString()),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f),
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ) {
+                                Text(
+                                    text = toPersianDigits(count.toString()),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
                         }
                     }
                 }

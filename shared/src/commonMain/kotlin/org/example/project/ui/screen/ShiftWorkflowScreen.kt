@@ -202,7 +202,7 @@ internal fun ShiftWorkspace(
                     }
                 }
             }
-            if (draft.restored) RestoredDraftNotice(current, vm::resumeDraft, vm::discardDraft)
+            if (draft.restored) RestoredDraftNotice(current, draft.draftLines.size, vm::resumeDraft, vm::discardDraft)
         }
     }
 }
@@ -268,35 +268,37 @@ private fun SupervisorChoice(
 }
 
 @Composable
-private fun RestoredDraftNotice(context: ActiveShiftContext, onResume: () -> Unit, onDiscard: () -> Unit) {
+private fun RestoredDraftNotice(context: ActiveShiftContext, itemCount: Int, onResume: () -> Unit, onDiscard: () -> Unit) {
     val status = AppThemeTokens.statusColors
-    RasadCard(
-        Modifier.fillMaxWidth(), containerColor = status.lowContainer,
-        borderColor = status.lowContent.copy(alpha = 0.35f), contentPadding = PaddingValues(14.dp),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = status.lowContainer,
+        contentColor = status.lowContent,
+        border = BorderStroke(1.dp, status.lowContent.copy(alpha = 0.3f)),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(AppIcons.Warning, null, Modifier.size(18.dp), tint = status.lowContent)
-            Text(
-                text = "پیش‌نویس ذخیره‌نشده بازیابی شد",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = status.lowContent,
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = formatShiftDate(context.shiftDateIso) + " • " + context.shiftSlot.label,
-            style = MaterialTheme.typography.bodySmall,
-            color = status.lowContent,
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = onResume, shape = RoundedCornerShape(12.dp)) { Text("ادامه ثبت") }
-            TextButton(
-                onClick = onDiscard,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.textButtonColors(contentColor = status.lowContent),
-            ) { Text("کنار گذاشتن") }
+        Box {
+            Spacer(Modifier.matchParentSize().wrapContentWidth(Alignment.Start).width(3.dp).background(status.lowContent))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(AppIcons.Warning, null, Modifier.size(16.dp))
+                    Column {
+                        Text("پیش‌نویس بازیابی شد", style = MaterialTheme.typography.labelLarge)
+                        Text("${toPersianDigits(itemCount.toString())} قلم • ${context.shiftSlot.label}",
+                            style = MaterialTheme.typography.bodySmall, color = status.lowContent.copy(alpha = 0.8f))
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = onResume, shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) { Text("ادامه") }
+                    TextButton(onClick = onDiscard, contentPadding = PaddingValues(horizontal = 8.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = status.lowContent)) { Text("حذف") }
+                }
+            }
         }
     }
 }

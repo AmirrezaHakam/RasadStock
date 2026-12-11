@@ -11,6 +11,7 @@ import org.example.project.data.*
 import org.example.project.domain.model.*
 import org.example.project.domain.util.*
 import org.example.project.platform.*
+import org.example.project.ui.state.AuthState
 import org.example.project.ui.state.PilotViewModel
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -41,6 +42,10 @@ class ShiftWorkflowTest {
 
     @Test
     fun draftSurvivesReopeningAndFailedSubmission() = runTest {
+        val now = localShiftTime()
+        val date = now.date.toString()
+        val period = ShiftSlot.atHour(now.hour)
+        val context = this@ShiftWorkflowTest.context.copy(shiftDateIso = date, confirmedDuring = period)
         val storage = MemoryStorage()
         val repo = FakeInventoryRepository()
         val user = FakeInventoryRepository.DEFAULT_STAFF.id
@@ -71,9 +76,11 @@ class ShiftWorkflowTest {
         val reopened = PilotViewModel(connection, this, storage)
         advanceUntilIdle()
         assertEquals(listOf(item.id), reopened.uiState.value.catalog.map { it.id })
-        assertTrue(reopened.uiState.value.auth is org.example.project.ui.state.AuthState.Authenticated)
+        assertIs<AuthState.Authenticated>(reopened.uiState.value.auth)
         reopened.restoreShift(user, branch, date, ShiftSlot.MORNING)
         assertTrue(reopened.uiState.value.supervisorDraft.restored)
+        assertEquals(context, reopened.uiState.value.supervisorDraft.context)
+        assertEquals(saved.items.values.toList(), reopened.uiState.value.supervisorDraft.draftLines)
         reopened.resumeDraft()
         reopened.submitDispatch()
         advanceUntilIdle()
@@ -83,13 +90,46 @@ class ShiftWorkflowTest {
         advanceUntilIdle()
         assertNull(records.draft())
         assertEquals(context, records.context())
-        reopened.restoreShift(user, branch, date, ShiftSlot.MORNING)
         assertEquals(context, reopened.uiState.value.supervisorDraft.context)
-        reopened.restoreShift(user, branch, date, ShiftSlot.NIGHT)
+        reopened.restoreShift(user, branch, date, period)
         assertEquals(context, reopened.uiState.value.supervisorDraft.context)
-        records.confirm(context.copy(shiftSlot = ShiftSlot.MORNING))
-        reopened.restoreShift(user, branch, date, ShiftSlot.NIGHT)
-        assertNull(reopened.uiState.value.supervisorDraft.context)
+
+        val fresh = PilotViewModel(connection, this, storage)
+        advanceUntilIdle()
+        fresh.restoreShift(user, branch, date, period)
+        assertNull(fresh.uiState.value.supervisorDraft.context)
+        assertFalse(fresh.uiState.value.supervisorDraft.restored)
+    }
+
+    @Test
+    fun reloginWithAnEmptyDraftRequiresQuickEntry() = runTest {
+        val storage = MemoryStorage()
+        val repo = FakeInventoryRepository(initialUser = null)
+        val vm = PilotViewModel(repo, this, storage)
+        assertEquals(AuthState.Loading, vm.uiState.value.auth)
+        advanceUntilIdle()
+        assertEquals(AuthState.LoggedOut, vm.uiState.value.auth)
+
+        vm.signIn("staff@demo.local", "pass")
+        assertEquals(AuthState.SigningIn, vm.uiState.value.auth)
+        advanceUntilIdle()
+        val user = assertIs<AuthState.Authenticated>(vm.uiState.value.auth).profile.id
+        vm.restoreShift(user, branch, date, ShiftSlot.MORNING)
+        vm.confirmShift(context.copy(shiftSlot = ShiftSlot.MORNING))
+        vm.restoreShift(user, branch, date, ShiftSlot.NIGHT)
+        assertNull(vm.uiState.value.supervisorDraft.context)
+
+        vm.confirmShift(context)
+        vm.setDraftNote("یادداشت")
+        assertTrue(assertNotNull(ShiftRecords(storage, user, branch).draft()).items.isEmpty())
+        vm.signOut()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.supervisorDraft.context)
+        vm.signIn("staff@demo.local", "pass")
+        advanceUntilIdle()
+        vm.restoreShift(user, branch, date, ShiftSlot.MORNING)
+        assertNull(vm.uiState.value.supervisorDraft.context)
+        assertFalse(vm.uiState.value.supervisorDraft.restored)
     }
 
     @Test

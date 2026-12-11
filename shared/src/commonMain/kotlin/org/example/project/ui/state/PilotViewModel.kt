@@ -46,10 +46,11 @@ class PilotViewModel(
         val local = storage?.let { ShiftRecords(it, user, branch) } ?: return
         records = local
         runCatching {
-            val saved = local.draft()
-            val active = saved?.context ?: local.context()?.takeIf {
-                it.appliesOn(date, period)
-            }
+            val draft = _uiState.value.supervisorDraft
+            val current = draft.context?.takeIf { it.branchId == branch }
+            if (current != null && (draft.draftLines.isNotEmpty() || current.appliesOn(date, period))) return
+            val saved = local.draft()?.takeIf { it.items.isNotEmpty() }
+            val active = saved?.context
             requestId = saved?.requestId
             _uiState.update { it.copy(supervisorDraft = SupervisorDraftState(
                 context = active,
@@ -81,9 +82,12 @@ class PilotViewModel(
         runCatching {
             records?.clearDraft()
             requestId = null
-            val session = (_uiState.value.auth as? AuthState.Authenticated)?.session ?: return
             val now = localShiftTime()
-            restoreShift(session.profile.id, session.activeBranchId ?: return, now.date.toString(), ShiftSlot.atHour(now.hour))
+            val period = ShiftSlot.atHour(now.hour)
+            _uiState.update { state ->
+                val active = state.supervisorDraft.context?.takeIf { it.appliesOn(now.date.toString(), period) }
+                state.copy(supervisorDraft = SupervisorDraftState(context = active, shiftLabel = (active?.shiftSlot ?: period).label))
+            }
         }.onFailure { storageError() }
     }
 
@@ -102,7 +106,7 @@ class PilotViewModel(
         _uiState.update { it.copy(errorMessage = "ذخیره یا بازیابی پیش‌نویس روی این دستگاه ممکن نشد.") }
     }
 
-    private val _uiState = MutableStateFlow(PilotUiState())
+    private val _uiState = MutableStateFlow(PilotUiState(auth = AuthState.Loading))
     val uiState: StateFlow<PilotUiState> = _uiState.asStateFlow()
 
     init {
@@ -113,6 +117,7 @@ class PilotViewModel(
                     refreshAllFor(session)
                 }
             }.onFailure { restoreOfflineWorkspace() }
+            _uiState.update { if (it.auth == AuthState.Loading) it.copy(auth = AuthState.LoggedOut) else it }
         }
     }
 
@@ -123,7 +128,7 @@ class PilotViewModel(
         val owner = repository.cachedUserId() ?: return
         runCatching {
             val context = ShiftRecords.lastContext(store, owner) ?: return
-            val draft = ShiftRecords(store, owner, context.branchId).draft() ?: return
+            val draft = ShiftRecords(store, owner, context.branchId).draft()?.takeIf { it.items.isNotEmpty() } ?: return
             val profile = UserProfile(owner, draft.context.supervisorName, UserRole.STAFF, context.branchId)
             val session = UserSession(profile, emptyList(), emptyList(), context.branchId)
             val cachedItems = draft.items.values.map {
@@ -147,7 +152,9 @@ class PilotViewModel(
             _uiState.update { it.copy(errorMessage = "ایمیل و رمز عبور را وارد کنید.") }
             return
         }
-        _uiState.update { it.copy(auth = AuthState.Loading, errorMessage = null, successMessage = null) }
+        records = null
+        requestId = null
+        _uiState.update { it.copy(auth = AuthState.SigningIn, supervisorDraft = SupervisorDraftState(), errorMessage = null, successMessage = null) }
         scope.launch {
             val result = repository.signIn(email.trim(), password)
             result.fold(
@@ -178,6 +185,8 @@ class PilotViewModel(
     fun signOut() {
         scope.launch {
             repository.signOut()
+            records = null
+            requestId = null
             _uiState.update { PilotUiState(successMessage = "با موفقیت خارج شدید.") }
         }
     }

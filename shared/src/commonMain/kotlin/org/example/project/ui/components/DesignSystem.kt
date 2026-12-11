@@ -1,5 +1,12 @@
 package org.example.project.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -35,6 +42,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -44,6 +57,48 @@ import org.example.project.domain.model.Branch
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.util.toPersianLabel
 import org.example.project.theme.AppThemeTokens
+
+@Composable
+fun RasadLaunchLoader(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val transition = rememberInfiniteTransition(label = "Warehouse doors")
+    val open by transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "Door opening",
+    )
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Canvas(Modifier.size(88.dp).clip(RoundedCornerShape(20.dp)).background(colors.primaryContainer)) {
+            scale(size.width / 88f, pivot = Offset.Zero) {
+                val warehouse = Path().apply {
+                    moveTo(12f, 35f)
+                    lineTo(44f, 16f)
+                    lineTo(76f, 35f)
+                    lineTo(76f, 69f)
+                    lineTo(12f, 69f)
+                    close()
+                }
+                drawPath(warehouse, colors.inverseSurface)
+                drawRect(colors.primaryContainer, Offset(22f, 37f), Size(44f, 32f))
+                drawRect(colors.primary, Offset(30f, 56f), Size(13f, 11f))
+                drawRect(colors.primary, Offset(45f, 56f), Size(13f, 11f))
+                drawRect(colors.primary, Offset(37f, 43f), Size(13f, 11f))
+                clipRect(22f, 37f, 66f, 69f) {
+                    val travel = 21f * open
+                    drawRect(colors.primary, Offset(22f - travel, 37f), Size(22f, 32f))
+                    drawRect(colors.inverseSurface, Offset(44f + travel, 37f), Size(22f, 32f))
+                }
+            }
+        }
+        Text("رصد انبار", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.headlineSmall,
+            color = colors.onBackground)
+        Text("در حال بارگذاری...", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    }
+}
 
 private val CardShape = RoundedCornerShape(14.dp)
 
@@ -245,8 +300,8 @@ fun BranchSelector(
 
 @Composable
 fun AppTopBar(
-    roleLabel: String,
-    userName: String,
+    roleLabel: String? = null,
+    userName: String = "",
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
     onLogout: () -> Unit,
@@ -298,18 +353,20 @@ fun AppTopBar(
                         color = MaterialTheme.colorScheme.inverseOnSurface,
                         maxLines = 1,
                     )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.16f),
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                    ) {
-                        Text(
-                            text = roleLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
+                    if (!roleLabel.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.16f),
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                        ) {
+                            Text(
+                                text = roleLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
                     }
                 }
 

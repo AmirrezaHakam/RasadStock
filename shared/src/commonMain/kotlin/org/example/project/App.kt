@@ -1,5 +1,10 @@
 package org.example.project
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import org.example.project.ui.components.RasadLaunchLoader
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -29,9 +34,10 @@ fun App(
 
     AppTheme {
         when (val auth = state.auth) {
-            AuthState.LoggedOut, AuthState.Loading -> {
+            AuthState.Loading -> RasadLaunchLoader(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+            AuthState.LoggedOut, AuthState.SigningIn -> {
                 LoginScreen(
-                    isLoading = auth == AuthState.Loading,
+                    isLoading = auth == AuthState.SigningIn,
                     errorMessage = state.errorMessage,
                     onDemoSupervisor = viewModel::signInDemoSupervisor,
                     onManagerSignIn = viewModel::signIn,
@@ -46,8 +52,6 @@ fun App(
                             ShiftWorkspace(session, repository, viewModel, state.supervisorDraft, state.errorMessage) { shiftHeader ->
                                 SupervisorDispatchScreen(
                                     shiftHeader = shiftHeader,
-                                    userName = session.profile.fullName,
-                                    branchName = session.activeBranch?.name,
                                     catalog = viewModel.filteredCatalog(),
                                     categories = viewModel.categories(),
                                     draft = state.supervisorDraft,

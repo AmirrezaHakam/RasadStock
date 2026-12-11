@@ -13,6 +13,7 @@ import org.example.project.domain.model.UserSession
 sealed interface AuthState {
     data object LoggedOut : AuthState
     data object Loading : AuthState
+    data object SigningIn : AuthState
     data class Authenticated(val session: UserSession) : AuthState {
         val profile: UserProfile get() = session.profile
     }
