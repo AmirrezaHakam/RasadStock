@@ -370,21 +370,24 @@ private fun CatalogWorkspaceColumn(
         }
 
         if (isCatalogLoading && catalog.isEmpty()) {
-            item {
-                RasadCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = "در حال بارگذاری فهرست کالا...",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+            items(3) {
+                RasadCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(0.55f).height(20.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {}
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(0.85f).height(14.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {}
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {}
                     }
                 }
             }
@@ -523,21 +526,34 @@ private fun CatalogItemCard(
         modifier = modifier,
         contentPadding = PaddingValues(12.dp),
     ) {
-        Text(item.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        Text(
+            text = item.name,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(4.dp))
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("واحد پایه: ${item.baseUnit}", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = "واحد پایه: ${item.baseUnit}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Surface(
                 shape = RoundedCornerShape(8.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ) {
-                Text(item.category, Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    style = MaterialTheme.typography.labelSmall)
+                Text(
+                    text = item.category,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
             if (draftLine != null) {
                 Surface(
@@ -546,7 +562,7 @@ private fun CatalogItemCard(
                     contentColor = statusColors.healthyContent,
                 ) {
                     Row(
-                        Modifier.padding(start = 8.dp),
+                        Modifier.padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -554,16 +570,16 @@ private fun CatalogItemCard(
                             Icon(AppIcons.Check, "اضافه شد", Modifier.size(14.dp))
                         }
                         Text(
-                            "در رسید: ${toPersianDigits(formatQuantity(draftLine.quantityBase))} ${item.baseUnit}",
+                            text = "در رسید: ${toPersianDigits(formatQuantity(draftLine.quantityBase))} ${item.baseUnit}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                         )
                         IconButton(
                             onClick = onRemoveFromDraft,
                             colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                            modifier = Modifier.size(40.dp),
+                            modifier = Modifier.size(28.dp),
                         ) {
-                            Icon(AppIcons.Delete, "حذف از رسید", Modifier.size(16.dp))
+                            Icon(AppIcons.Delete, "حذف از رسید", Modifier.size(15.dp))
                         }
                     }
                 }
@@ -573,8 +589,8 @@ private fun CatalogItemCard(
         if (item.presets.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 item.presets.forEach { preset ->
                     Surface(
@@ -616,12 +632,37 @@ private fun CatalogItemCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(
-                onClick = onDecreaseQuantity,
-                enabled = draftLine != null,
+            val decreaseEnabled = draftLine != null
+            Surface(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onDecreaseQuantity()
+                },
+                enabled = decreaseEnabled,
                 modifier = Modifier.semantics { contentDescription = "کم کردن یک ${item.baseUnit}" },
+                shape = RoundedCornerShape(10.dp),
+                color = if (decreaseEnabled) {
+                    MaterialTheme.colorScheme.surfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                },
+                contentColor = if (decreaseEnabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (decreaseEnabled) {
+                        MaterialTheme.colorScheme.outlineVariant
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    },
+                ),
             ) {
-                Text("−", style = MaterialTheme.typography.titleLarge)
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Text("−", style = MaterialTheme.typography.titleLarge)
+                }
             }
             OutlinedTextField(
                 value = customValue,
@@ -629,7 +670,10 @@ private fun CatalogItemCard(
                 trailingIcon = if (customValue.isNotBlank()) {
                     {
                         IconButton(onClick = {
-                            if (parsePositiveNumber(customValue) != null) feedbackTick++
+                            if (parsePositiveNumber(customValue) != null) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                feedbackTick++
+                            }
                             onAddCustom()
                         }) {
                             Icon(AppIcons.Check, "افزودن مقدار دلخواه", tint = MaterialTheme.colorScheme.primary)

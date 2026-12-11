@@ -77,7 +77,7 @@ internal fun <T> RasadSegmentedSelector(
                     enabled = enabled,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(9.dp),
-                    color = if (active) colors.primary else colors.surfaceVariant,
+                    color = if (active) colors.primary else Color.Transparent,
                     contentColor = if (active) colors.onPrimary else colors.onSurfaceVariant,
                 ) {
                     Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),

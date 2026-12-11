@@ -151,18 +151,19 @@ internal fun AdminInventoryTab(
         }
 
         if (admin.isLoading && admin.items.isEmpty()) {
-            item {
+            items(3) {
                 RasadCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text("در حال بارگذاری فهرست کالا...", style = MaterialTheme.typography.bodyMedium)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(0.55f).height(20.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {}
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(0.85f).height(14.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {}
                     }
                 }
             }
@@ -712,27 +713,62 @@ private fun ActiveBadge(isActive: Boolean) {
 @Composable
 private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInventoryActions) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Text("واحدهای شمارش سریع (پریست)", style = MaterialTheme.typography.titleSmall)
-    editor.presets.forEach { preset ->
-        Row(
+    Text(
+        text = "واحدهای شمارش سریع (پریست)",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    if (editor.presets.isEmpty()) {
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(preset.label, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    toPersianDigits(formatQuantity(preset.multiplierToBase)) + " در واحد پایه",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Text(
+                text = "هنوز پریستی برای این کالا ثبت نشده است.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        }
+    } else {
+        editor.presets.forEach { preset ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = preset.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = toPersianDigits(formatQuantity(preset.multiplierToBase)) + " در واحد پایه",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(
+                        onClick = { actions.onDeletePreset(preset.id) },
+                        enabled = !editor.isBusy,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) { Text("حذف") }
+                }
             }
-            TextButton(
-                onClick = { actions.onDeletePreset(preset.id) },
-                enabled = !editor.isBusy,
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) { Text("حذف") }
         }
     }
     OutlinedTextField(
@@ -756,15 +792,35 @@ private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInvent
         enabled = !editor.isBusy,
         modifier = Modifier.fillMaxWidth(),
     )
-    editor.presetError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    editor.presetError?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
     OutlinedButton(
         onClick = actions.onAddPreset,
         shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+        contentPadding = PaddingValues(vertical = 12.dp),
         enabled = !editor.isBusy && editor.presetLabel.isNotBlank() &&
             parsePositiveNumber(editor.presetMultiplier) != null,
-    ) { Text("افزودن پریست") }
-    if (editor.isChangingPresets) {
-        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        if (editor.isChangingPresets) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(8.dp))
+        } else {
+            Icon(
+                imageVector = AppIcons.Add,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+        Text("افزودن پریست", style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -797,6 +853,7 @@ private fun CatalogEditorDialog(
                     label = { Text("کد کالا (SKU)") },
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
+                    colors = rasadFieldColors(),
                     enabled = !editor.isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -806,6 +863,7 @@ private fun CatalogEditorDialog(
                     label = { Text("نام کالا") },
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
+                    colors = rasadFieldColors(),
                     enabled = !editor.isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -816,6 +874,7 @@ private fun CatalogEditorDialog(
                         label = { Text("واحد") },
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
+                        colors = rasadFieldColors(),
                         enabled = !editor.isBusy,
                         modifier = Modifier.weight(1f),
                     )
@@ -825,6 +884,7 @@ private fun CatalogEditorDialog(
                         label = { Text("دسته‌بندی") },
                         singleLine = true,
                         shape = RoundedCornerShape(10.dp),
+                        colors = rasadFieldColors(),
                         enabled = !editor.isBusy,
                         modifier = Modifier.weight(1f),
                     )
@@ -843,6 +903,7 @@ private fun CatalogEditorDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     shape = RoundedCornerShape(10.dp),
+                    colors = rasadFieldColors(),
                     enabled = !editor.isBusy,
                     modifier = Modifier.fillMaxWidth(),
                 )
