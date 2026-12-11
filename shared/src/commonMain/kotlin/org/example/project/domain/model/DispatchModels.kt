@@ -35,6 +35,7 @@ data class StockMovementRecord(
     @SerialName("reported_by") val reportedBy: String,
     val note: String? = null,
     @SerialName("created_at") val createdAtIso: String? = null,
+    @SerialName("branch_id") val branchId: String? = null,
 )
 
 @Serializable
@@ -46,4 +47,6 @@ data class ShiftDispatchRecord(
     val note: String? = null,
     @SerialName("submitted_at") val submittedAtIso: String? = null,
     val lines: List<StockMovementRecord> = emptyList(),
+    val context: ActiveShiftContext? = null,
+    @SerialName("branch_id") val branchId: String? = null,
 )

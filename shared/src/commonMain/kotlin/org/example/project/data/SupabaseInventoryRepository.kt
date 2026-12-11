@@ -2,16 +2,25 @@
 
 package org.example.project.data
 
+import org.example.project.domain.model.*
+
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
+import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.serialization.json.*
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Order
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import org.example.project.domain.model.Branch
+import org.example.project.domain.model.BranchMembership
+import org.example.project.domain.model.BranchRole
+import org.example.project.domain.model.CatalogImportRow
 import org.example.project.domain.model.CatalogItem
+import org.example.project.domain.model.CatalogItemDraft
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.MovementType
 import org.example.project.domain.model.ReorderSummaryItem
@@ -19,47 +28,195 @@ import org.example.project.domain.model.ShiftDispatchRecord
 import org.example.project.domain.model.StockMovementRecord
 import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.model.UserProfile
+import org.example.project.domain.model.UserRole
+import org.example.project.domain.model.UserSession
 
 class SupabaseInventoryRepository(
     private val client: SupabaseClient,
 ) : InventoryRepository {
 
-    override suspend fun signIn(email: String, password: String): Result<UserProfile> = runCatching {
+    private var activeBranchId: String? = null
+
+    override suspend fun signIn(email: String, password: String): Result<UserSession> = runCatching {
         client.auth.signInWith(Email) {
             this.email = email
             this.password = password
         }
-        currentUserProfile().getOrThrow() ?: error("Signed in but profile was not found")
+        activeBranchId = null
+        buildSession(preferredBranchId = null) ?: error("Signed in but profile was not found")
     }
 
     override suspend fun signOut(): Result<Unit> = runCatching {
         client.auth.signOut()
+        activeBranchId = null
     }
 
-    override suspend fun currentUserProfile(): Result<UserProfile?> = runCatching {
-        val user = client.auth.currentUserOrNull() ?: return@runCatching null
-        client.from(TABLE_PROFILES).select {
-            filter { eq("id", user.id) }
-            limit(1)
-        }.decodeList<UserProfile>().firstOrNull()
+    override suspend fun cachedUserId(): String? {
+        client.auth.awaitInitialization()
+        return client.auth.currentUserOrNull()?.id
+    }
+
+    override suspend fun currentSession(): Result<UserSession?> = runCatching {
+        client.auth.awaitInitialization()
+        buildSession(preferredBranchId = activeBranchId)
+    }
+
+    override suspend fun setActiveBranch(branchId: String): Result<UserSession> = runCatching {
+        val session = buildSession(preferredBranchId = activeBranchId)
+            ?: error("Authentication required")
+        require(session.canAccessBranch(branchId)) { "دسترسی به این شعبه مجاز نیست." }
+        buildSession(preferredBranchId = branchId)
+            ?: error("شعبه انتخاب‌شده در دسترس نیست.")
     }
 
     override suspend fun getCatalogWithPresets(): Result<List<CatalogItem>> = runCatching {
-        val items = client.from(TABLE_ITEMS).select {
-            filter { eq("is_active", true) }
-            order("name", Order.ASCENDING)
-        }.decodeList<CatalogItemRow>()
-        val presets = client.from(TABLE_ITEM_UNIT_PRESETS).select {
-            order("sort_order", Order.ASCENDING)
-        }.decodeList<UnitPreset>()
-        val presetsByItem = presets.groupBy { it.itemId }
+        val branchId = requireBranchId()
+        val items = fetchCatalogRows(branchId, activeOnly = true)
+        val presetsByItem = loadPresets(items.map { it.id })
         items.map { it.toDomain(presetsByItem[it.id].orEmpty()) }
+    }
+
+    override suspend fun getAdminCatalog(): Result<List<CatalogItem>> = runCatching {
+        val branchId = requireBranchId()
+        val items = fetchCatalogRows(branchId, activeOnly = false)
+        val presetsByItem = loadPresets(items.map { it.id })
+        items.map { it.toDomain(presetsByItem[it.id].orEmpty()) }
+    }
+
+    override suspend fun saveCatalogItem(draft: CatalogItemDraft): Result<CatalogItem> = runCatching {
+        val session = requireAdminSession()
+        val branchId = session.activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
+        val sku = draft.sku.trim()
+        val name = draft.nameFa.trim()
+        val unit = draft.unit.trim()
+        val category = draft.category.trim().ifBlank { "عمومی" }
+        require(sku.isNotEmpty()) { "کد کالا الزامی است." }
+        require(name.isNotEmpty()) { "نام کالا الزامی است." }
+        require(unit.isNotEmpty()) { "واحد کالا الزامی است." }
+        require(draft.minStock >= 0.0 && !draft.minStock.isNaN() && !draft.minStock.isInfinite()) {
+            "حداقل موجودی معتبر نیست."
+        }
+
+        val rows = fetchCatalogRows(branchId, activeOnly = false)
+        val duplicate = rows.filter { it.id != draft.id }
+        require(duplicate.none { it.sku?.trim().equals(sku, ignoreCase = true) }) {
+            "کد کالا «$sku» قبلاً در این شعبه ثبت شده است."
+        }
+        require(duplicate.none { it.name.trim().equals(name, ignoreCase = true) }) {
+            "نام کالا «$name» قبلاً در این شعبه ثبت شده است."
+        }
+
+        val nowIso = Clock.System.now().toString()
+        val itemId = draft.id
+        if (itemId == null) {
+            val newId = Uuid.random().toString()
+            client.from(TABLE_ITEMS).insert(
+                CatalogItemInsert(
+                    id = newId,
+                    branchId = branchId,
+                    sku = sku,
+                    name = name,
+                    category = category,
+                    baseUnit = unit,
+                    safetyStockBase = draft.minStock,
+                    isActive = draft.isActive,
+                ),
+            )
+            CatalogItem(
+                id = newId,
+                name = name,
+                category = category,
+                baseUnit = unit,
+                safetyStockBase = draft.minStock,
+                sku = sku,
+                branchId = branchId,
+                isActive = draft.isActive,
+            )
+        } else {
+            val existing = rows.firstOrNull { it.id == itemId }
+                ?: error("کالای مورد نظر در این شعبه پیدا نشد.")
+            client.from(TABLE_ITEMS).update(
+                {
+                    set("sku", sku)
+                    set("name", name)
+                    set("category", category)
+                    set("base_unit", unit)
+                    set("safety_stock_base", draft.minStock)
+                    set("is_active", draft.isActive)
+                    set("updated_at", nowIso)
+                },
+            ) {
+                filter { eq("id", itemId) }
+            }
+            CatalogItem(
+                id = existing.id,
+                name = name,
+                category = category,
+                baseUnit = unit,
+                safetyStockBase = draft.minStock,
+                sku = sku,
+                branchId = branchId,
+                isActive = draft.isActive,
+            )
+        }
+    }
+
+    override suspend fun setCatalogItemActive(itemId: String, isActive: Boolean): Result<Unit> = runCatching {
+        val session = requireAdminSession()
+        val branchId = session.activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
+        client.from(TABLE_ITEMS).update(
+            {
+                set("is_active", isActive)
+                set("updated_at", Clock.System.now().toString())
+            },
+        ) {
+            filter {
+                eq("id", itemId)
+                eq("branch_id", branchId)
+            }
+        }
+    }
+
+    override suspend fun importCatalogItems(rows: List<CatalogImportRow>): Result<Int> = runCatching {
+        val session = requireAdminSession()
+        val branchId = session.activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
+        if (rows.isEmpty()) return@runCatching 0
+
+        val existing = fetchCatalogRows(branchId, activeOnly = false)
+        val byId = existing.associateBy { it.id }
+        val bySku = existing
+            .mapNotNull { row -> row.sku?.trim()?.takeIf { it.isNotEmpty() }?.lowercase()?.let { it to row } }
+            .toMap()
+        val byName = existing.associateBy { it.name.trim().lowercase() }
+
+        val payload = rows.map { row ->
+            val matched = row.existingItemId?.let(byId::get)
+                ?: bySku[row.sku.trim().lowercase()]
+                ?: byName[row.nameFa.trim().lowercase()]
+            CatalogItemUpsert(
+                id = matched?.id ?: Uuid.random().toString(),
+                branchId = branchId,
+                sku = row.sku.trim(),
+                name = row.nameFa.trim(),
+                category = row.category.trim().ifBlank { "عمومی" },
+                baseUnit = row.unit.trim(),
+                safetyStockBase = row.minStock,
+                isActive = row.isActive,
+            )
+        }
+
+        client.from(TABLE_ITEMS).upsert(payload) {
+            onConflict = "id"
+        }
+        payload.size
     }
 
     override suspend fun submitShiftDispatch(
         shiftLabel: String,
         note: String?,
         lines: List<DispatchDraftLine>,
+        context: ActiveShiftContext?,
+        requestId: String?,
     ): Result<String> = runCatching {
         require(shiftLabel.isNotBlank()) { "Shift label must not be blank" }
         require(lines.isNotEmpty()) { "A dispatch needs at least one line" }
@@ -67,12 +224,39 @@ class SupabaseInventoryRepository(
             require(line.quantityBase > 0.0) { "Quantity must be positive for item ${line.itemId}" }
         }
 
-        val userId = requireCurrentUserId()
+        val session = currentSession().getOrThrow() ?: error("Authentication required")
+        val branchId = session.activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
+        if (context != null) {
+            require(context.branchId == branchId)
+            val id = requireNotNull(requestId)
+            client.postgrest.rpc("submit_shift_batch", buildJsonObject {
+                put("p_id", id)
+                put("p_branch", branchId)
+                put("p_date", context.shiftDateIso)
+                put("p_slot", context.shiftSlot.name)
+                put("p_supervisor", context.supervisorId?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("p_supervisor_name", context.supervisorName.trim())
+                put("p_note", note)
+                putJsonArray("p_lines") {
+                    lines.forEach { line ->
+                        add(buildJsonObject {
+                            put("id", Uuid.random().toString())
+                            put("item_id", line.itemId)
+                            put("quantity", line.quantityBase)
+                            put("note", line.displaySummary)
+                        })
+                    }
+                }
+            })
+            return@runCatching id
+        }
+        val userId = session.profile.id
         val dispatchId = Uuid.random().toString()
 
         client.from(TABLE_SHIFT_DISPATCHES).insert(
             ShiftDispatchInsert(
                 id = dispatchId,
+                branchId = branchId,
                 shiftLabel = shiftLabel,
                 submittedBy = userId,
                 note = note,
@@ -82,6 +266,7 @@ class SupabaseInventoryRepository(
         val movements = lines.map { line ->
             StockMovementInsert(
                 id = Uuid.random().toString(),
+                branchId = branchId,
                 itemId = line.itemId,
                 dispatchId = dispatchId,
                 deltaBase = -line.quantityBase,
@@ -95,13 +280,17 @@ class SupabaseInventoryRepository(
     }
 
     override suspend fun getReorderSummary(): Result<List<ReorderSummaryItem>> = runCatching {
+        val branchId = requireBranchId()
         client.from(TABLE_REORDER_SUMMARY).select {
+            filter { eq("branch_id", branchId) }
             order("est_days_remaining", Order.ASCENDING)
         }.decodeList()
     }
 
     override suspend fun getRecentDispatches(limit: Int): Result<List<ShiftDispatchRecord>> = runCatching {
+        val branchId = requireBranchId()
         val dispatches = client.from(TABLE_SHIFT_DISPATCHES).select {
+            filter { eq("branch_id", branchId) }
             order("submitted_at", Order.DESCENDING)
             this.limit(limit.toLong())
         }.decodeList<ShiftDispatchRow>()
@@ -109,7 +298,10 @@ class SupabaseInventoryRepository(
 
         val dispatchIds = dispatches.map { it.id }
         val movements = client.from(TABLE_STOCK_MOVEMENTS).select {
-            filter { isIn("dispatch_id", dispatchIds) }
+            filter {
+                isIn("dispatch_id", dispatchIds)
+                eq("branch_id", branchId)
+            }
             order("created_at", Order.DESCENDING)
         }.decodeList<MovementRow>()
 
@@ -142,6 +334,7 @@ class SupabaseInventoryRepository(
                 reportedBy = row.reportedBy,
                 note = row.note,
                 createdAtIso = row.createdAt,
+                branchId = row.branchId,
             )
         }
         val movementsByDispatch = movementRecords.groupBy { it.dispatchId }
@@ -155,6 +348,7 @@ class SupabaseInventoryRepository(
                 note = row.note,
                 submittedAtIso = row.submittedAt,
                 lines = movementsByDispatch[row.id].orEmpty(),
+                branchId = row.branchId,
             )
         }
     }
@@ -171,27 +365,134 @@ class SupabaseInventoryRepository(
             require(deltaBase > 0.0) { "Restock adjustment must be positive" }
         }
 
-        val userId = requireCurrentUserId()
+        val session = requireAdminSession()
+        val branchId = session.activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
         val movementId = Uuid.random().toString()
         client.from(TABLE_STOCK_MOVEMENTS).insert(
             StockMovementInsert(
                 id = movementId,
+                branchId = branchId,
                 itemId = itemId,
                 dispatchId = null,
                 deltaBase = deltaBase,
                 movementType = type,
-                reportedBy = userId,
+                reportedBy = session.profile.id,
                 note = note,
             ),
         )
         movementId
     }
 
-    private fun requireCurrentUserId(): String =
-        client.auth.currentUserOrNull()?.id ?: error("Authentication required")
+    private suspend fun buildSession(preferredBranchId: String?): UserSession? {
+        val user = client.auth.currentUserOrNull() ?: return null
+        val profile = client.from(TABLE_PROFILES).select {
+            filter { eq("id", user.id) }
+            limit(1)
+        }.decodeList<UserProfile>().firstOrNull() ?: return null
+
+        val memberships = client.from(TABLE_BRANCH_MEMBERSHIPS).select {
+            filter { eq("user_id", user.id) }
+        }.decodeList<BranchMembership>()
+
+        val branches = client.from(TABLE_BRANCHES).select {
+            filter { eq("is_active", true) }
+            order("name_fa", Order.ASCENDING)
+        }.decodeList<Branch>()
+
+        val isAdmin = profile.role == UserRole.MANAGER || memberships.any { it.role == BranchRole.ADMIN }
+        val allowedBranchIds = buildSet {
+            addAll(memberships.map { it.branchId })
+            profile.branchId?.let(::add)
+            if (isAdmin) addAll(branches.map { it.id })
+        }
+        val resolvedBranchId = sequenceOf(
+            preferredBranchId,
+            activeBranchId,
+            memberships.firstOrNull { it.role == BranchRole.SUPERVISOR }?.branchId,
+            profile.branchId,
+            branches.firstOrNull()?.id,
+        ).filterNotNull().firstOrNull { it in allowedBranchIds }
+            ?: branches.firstOrNull()?.id
+
+        activeBranchId = resolvedBranchId
+        return UserSession(
+            profile = profile,
+            branches = branches,
+            memberships = memberships,
+            activeBranchId = resolvedBranchId,
+        )
+    }
+
+    private suspend fun requireBranchId(): String =
+        activeBranchId ?: currentSession().getOrThrow()?.activeBranchId
+        ?: error("شعبه فعال انتخاب نشده است.")
+
+    private suspend fun requireAdminSession(): UserSession {
+        val session = currentSession().getOrThrow() ?: error("Authentication required")
+        require(session.isAdmin) { "این عملیات فقط برای مدیر شعبه مجاز است." }
+        return session
+    }
+
+    private suspend fun fetchCatalogRows(branchId: String, activeOnly: Boolean): List<CatalogItemRow> =
+        client.from(TABLE_ITEMS).select {
+            filter {
+                eq("branch_id", branchId)
+                if (activeOnly) eq("is_active", true)
+            }
+            order("name", Order.ASCENDING)
+        }.decodeList()
+
+    private suspend fun loadPresets(itemIds: List<String>): Map<String, List<UnitPreset>> {
+        if (itemIds.isEmpty()) return emptyMap()
+        return client.from(TABLE_ITEM_UNIT_PRESETS).select {
+            filter { isIn("item_id", itemIds) }
+            order("sort_order", Order.ASCENDING)
+        }.decodeList<UnitPreset>().groupBy { it.itemId }
+    }
+
+    override suspend fun supervisors(branch: String): Result<List<ShiftSupervisor>> = runCatching {
+        client.from("shift_supervisors").select {
+            filter { eq("branch_id", branch); eq("is_active", true) }
+            order("full_name", Order.ASCENDING)
+        }.decodeList()
+    }
+
+    override suspend fun addSupervisor(branch: String, name: String): Result<Unit> = runCatching {
+        client.from("shift_supervisors").upsert(buildJsonObject {
+            put("branch_id", branch)
+            put("full_name", name.trim())
+            put("is_active", true)
+        }) { onConflict = "branch_id,full_name" }
+    }
+
+    override suspend fun deactivateSupervisor(branch: String, id: String): Result<Unit> = runCatching {
+        client.from("shift_supervisors").update({ set("is_active", false) }) {
+            filter { eq("branch_id", branch); eq("id", id) }
+        }
+    }
+
+    override suspend fun shiftLists(branch: String): Result<List<ShiftList>> = runCatching {
+        client.from("v_shift_consolidated_lists").select {
+            filter { eq("branch_id", branch) }
+            order("last_updated_at", Order.DESCENDING)
+        }.decodeList()
+    }
+
+    override suspend fun shiftItems(list: ShiftList): Result<List<ShiftItem>> = runCatching {
+        client.from("v_shift_consolidated_items").select {
+            filter {
+                eq("branch_id", list.branchId)
+                eq("shift_date", list.date)
+                eq("shift_slot", list.slot.name)
+            }
+            order("name", Order.ASCENDING)
+        }.decodeList()
+    }
 
     private companion object {
         const val TABLE_PROFILES = "profiles"
+        const val TABLE_BRANCHES = "branches"
+        const val TABLE_BRANCH_MEMBERSHIPS = "branch_memberships"
         const val TABLE_ITEMS = "items"
         const val TABLE_ITEM_UNIT_PRESETS = "item_unit_presets"
         const val TABLE_REORDER_SUMMARY = "v_reorder_summary"
@@ -207,6 +508,9 @@ private data class CatalogItemRow(
     val category: String,
     @SerialName("base_unit") val baseUnit: String,
     @SerialName("safety_stock_base") val safetyStockBase: Double = 0.0,
+    val sku: String? = null,
+    @SerialName("branch_id") val branchId: String? = null,
+    @SerialName("is_active") val isActive: Boolean = true,
 ) {
     fun toDomain(presets: List<UnitPreset>): CatalogItem = CatalogItem(
         id = id,
@@ -214,13 +518,41 @@ private data class CatalogItemRow(
         category = category,
         baseUnit = baseUnit,
         safetyStockBase = safetyStockBase,
+        sku = sku,
+        branchId = branchId,
+        isActive = isActive,
         presets = presets,
     )
 }
 
 @Serializable
+private data class CatalogItemInsert(
+    val id: String,
+    @SerialName("branch_id") val branchId: String,
+    val sku: String,
+    val name: String,
+    val category: String,
+    @SerialName("base_unit") val baseUnit: String,
+    @SerialName("safety_stock_base") val safetyStockBase: Double,
+    @SerialName("is_active") val isActive: Boolean,
+)
+
+@Serializable
+private data class CatalogItemUpsert(
+    val id: String,
+    @SerialName("branch_id") val branchId: String,
+    val sku: String,
+    val name: String,
+    val category: String,
+    @SerialName("base_unit") val baseUnit: String,
+    @SerialName("safety_stock_base") val safetyStockBase: Double,
+    @SerialName("is_active") val isActive: Boolean,
+)
+
+@Serializable
 private data class ShiftDispatchInsert(
     val id: String,
+    @SerialName("branch_id") val branchId: String,
     @SerialName("shift_label") val shiftLabel: String,
     @SerialName("submitted_by") val submittedBy: String,
     val note: String? = null,
@@ -229,6 +561,7 @@ private data class ShiftDispatchInsert(
 @Serializable
 private data class StockMovementInsert(
     val id: String,
+    @SerialName("branch_id") val branchId: String,
     @SerialName("item_id") val itemId: String,
     @SerialName("dispatch_id") val dispatchId: String? = null,
     @SerialName("delta_base") val deltaBase: Double,
@@ -240,6 +573,7 @@ private data class StockMovementInsert(
 @Serializable
 private data class ShiftDispatchRow(
     val id: String,
+    @SerialName("branch_id") val branchId: String? = null,
     @SerialName("shift_label") val shiftLabel: String,
     @SerialName("submitted_by") val submittedBy: String,
     val note: String? = null,
@@ -249,6 +583,7 @@ private data class ShiftDispatchRow(
 @Serializable
 private data class MovementRow(
     val id: String,
+    @SerialName("branch_id") val branchId: String? = null,
     @SerialName("item_id") val itemId: String,
     @SerialName("dispatch_id") val dispatchId: String? = null,
     @SerialName("delta_base") val deltaBase: Double,

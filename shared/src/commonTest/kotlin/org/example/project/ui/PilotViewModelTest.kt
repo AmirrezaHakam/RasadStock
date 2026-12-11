@@ -103,4 +103,40 @@ class PilotViewModelTest {
         assertEquals(before + 1000.0, after)
         assertTrue(vm.uiState.value.successMessage?.contains("تعدیل") == true)
     }
+
+    @Test
+    fun managerCanSwitchBranchAndCreateCatalogItem() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+
+        val initial = (vm.uiState.value.auth as AuthState.Authenticated).session
+        assertEquals(2, initial.branches.size)
+        assertEquals(3, vm.uiState.value.admin.items.size)
+
+        vm.switchBranch(FakeInventoryRepository.SECOND_BRANCH_ID)
+        advanceUntilIdle()
+
+        val switched = (vm.uiState.value.auth as AuthState.Authenticated).session
+        assertEquals(FakeInventoryRepository.SECOND_BRANCH_ID, switched.activeBranchId)
+        assertTrue(vm.uiState.value.admin.items.isEmpty())
+
+        vm.beginCreateCatalogItem()
+        vm.setEditorSku("NORTH-2")
+        vm.setEditorName("کالای شعبه شمال")
+        vm.setEditorUnit("عدد")
+        vm.setEditorMinStock("۱۵")
+        vm.saveCatalogEditor()
+        advanceUntilIdle()
+
+        assertEquals(1, vm.uiState.value.admin.items.size)
+        assertEquals("NORTH-2", vm.uiState.value.admin.items.single().sku)
+        assertEquals(15.0, vm.uiState.value.admin.items.single().safetyStockBase)
+        assertEquals(null, vm.uiState.value.admin.editor)
+        assertTrue(vm.uiState.value.successMessage?.contains("ثبت") == true)
+
+        vm.switchBranch(FakeInventoryRepository.DEFAULT_BRANCH_ID)
+        advanceUntilIdle()
+        assertEquals(3, vm.uiState.value.admin.items.size)
+    }
 }

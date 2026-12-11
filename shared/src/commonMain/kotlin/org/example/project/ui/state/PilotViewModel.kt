@@ -1,4 +1,13 @@
+@file:OptIn(kotlin.uuid.ExperimentalUuidApi::class, kotlin.time.ExperimentalTime::class)
+
 package org.example.project.ui.state
+
+import kotlin.uuid.Uuid
+import kotlin.time.Clock
+import org.example.project.domain.model.*
+import org.example.project.platform.DraftStorage
+import org.example.project.platform.ShiftRecords
+import org.example.project.domain.util.localShiftTime
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,32 +20,118 @@ import kotlinx.coroutines.launch
 import org.example.project.config.AppBuildConfig
 import org.example.project.data.InventoryRepository
 import org.example.project.domain.model.CatalogItem
+import org.example.project.domain.model.CatalogItemDraft
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.MovementType
 import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UnitPreset
-import org.example.project.domain.model.UserRole
+import org.example.project.domain.model.UserSession
 import org.example.project.domain.util.formatQuantity
+import org.example.project.domain.util.parseCatalogImport
+import org.example.project.domain.util.parseNonNegativeNumber
 import org.example.project.domain.util.parsePositiveNumber
 import org.example.project.domain.util.toPersianDigits
 
 class PilotViewModel(
     private val repository: InventoryRepository,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val storage: DraftStorage? = null,
 ) {
+    private var records: ShiftRecords? = null
+    private var requestId: String? = null
+
+    fun restoreShift(user: String, branch: String, date: String, period: ShiftSlot) {
+        if (_uiState.value.supervisorDraft.isSubmitting) return
+        val local = storage?.let { ShiftRecords(it, user, branch) } ?: return
+        records = local
+        runCatching {
+            val saved = local.draft()
+            val active = saved?.context ?: local.context()?.takeIf {
+                it.appliesOn(date, period)
+            }
+            requestId = saved?.requestId
+            _uiState.update { it.copy(supervisorDraft = SupervisorDraftState(
+                context = active,
+                restored = saved != null,
+                shiftLabel = (active?.shiftSlot ?: period).label,
+                draftLines = saved?.items?.values?.toList().orEmpty(),
+                note = saved?.note.orEmpty(),
+            )) }
+        }.onFailure { storageError() }
+    }
+
+    fun confirmShift(context: ActiveShiftContext) {
+        if (_uiState.value.supervisorDraft.isSubmitting) return
+        runCatching {
+            records?.confirm(context)
+            _uiState.update { it.copy(supervisorDraft = it.supervisorDraft.copy(
+                context = context, shiftLabel = context.shiftSlot.label, restored = false,
+            )) }
+            if (_uiState.value.supervisorDraft.draftLines.isNotEmpty() || requestId != null) persistDraft()
+        }.onFailure { storageError() }
+    }
+
+    fun resumeDraft() {
+        _uiState.update { it.copy(supervisorDraft = it.supervisorDraft.copy(restored = false)) }
+    }
+
+    fun discardDraft() {
+        if (_uiState.value.supervisorDraft.isSubmitting) return
+        runCatching {
+            records?.clearDraft()
+            requestId = null
+            val session = (_uiState.value.auth as? AuthState.Authenticated)?.session ?: return
+            val now = localShiftTime()
+            restoreShift(session.profile.id, session.activeBranchId ?: return, now.date.toString(), ShiftSlot.atHour(now.hour))
+        }.onFailure { storageError() }
+    }
+
+    private fun persistDraft() {
+        val draft = _uiState.value.supervisorDraft
+        val context = draft.context ?: return
+        val id = Uuid.random().toString()
+        requestId = id
+        runCatching {
+            records?.save(ShiftDraft(context, draft.draftLines.associateBy { it.itemId },
+                Clock.System.now().toEpochMilliseconds(), id, draft.note))
+        }.onFailure { storageError() }
+    }
+
+    private fun storageError() {
+        _uiState.update { it.copy(errorMessage = "ذخیره یا بازیابی پیش‌نویس روی این دستگاه ممکن نشد.") }
+    }
+
     private val _uiState = MutableStateFlow(PilotUiState())
     val uiState: StateFlow<PilotUiState> = _uiState.asStateFlow()
 
     init {
         scope.launch {
-            repository.currentUserProfile().onSuccess { profile ->
-                if (profile != null) {
-                    _uiState.update { it.copy(auth = AuthState.Authenticated(profile)) }
-                    refreshAllFor(profile.role)
+            repository.currentSession().onSuccess { session ->
+                if (session != null) {
+                    _uiState.update { it.copy(auth = AuthState.Authenticated(session)) }
+                    refreshAllFor(session)
                 }
-            }
+            }.onFailure { restoreOfflineWorkspace() }
         }
+    }
+
+    // Only the SDK's locally authenticated user may reopen their own saved lines.
+    // Submission still resolves the live session and branch in the repository.
+    private suspend fun restoreOfflineWorkspace() {
+        val store = storage ?: return
+        val owner = repository.cachedUserId() ?: return
+        runCatching {
+            val context = ShiftRecords.lastContext(store, owner) ?: return
+            val draft = ShiftRecords(store, owner, context.branchId).draft() ?: return
+            val profile = UserProfile(owner, draft.context.supervisorName, UserRole.STAFF, context.branchId)
+            val session = UserSession(profile, emptyList(), emptyList(), context.branchId)
+            val cachedItems = draft.items.values.map {
+                CatalogItem(it.itemId, it.itemName, "پیش‌نویس", it.baseUnit, branchId = context.branchId)
+            }
+            _uiState.update { it.copy(auth = AuthState.Authenticated(session), catalog = cachedItems,
+                errorMessage = "پیش‌نویس محلی در دسترس است. برای ارسال به اینترنت وصل شوید.") }
+        }.onFailure { storageError() }
     }
 
     fun clearMessages() {
@@ -56,15 +151,17 @@ class PilotViewModel(
         scope.launch {
             val result = repository.signIn(email.trim(), password)
             result.fold(
-                onSuccess = { profile ->
+                onSuccess = { session ->
                     _uiState.update {
                         it.copy(
-                            auth = AuthState.Authenticated(profile),
+                            auth = AuthState.Authenticated(session),
                             errorMessage = null,
                             supervisorDraft = SupervisorDraftState(),
+                            manager = ManagerDashboardState(),
+                            admin = AdminInventoryState(),
                         )
                     }
-                    refreshAllFor(profile.role)
+                    refreshAllFor(session)
                 },
                 onFailure = { error ->
                     _uiState.update {
@@ -86,17 +183,56 @@ class PilotViewModel(
     }
 
     fun refreshAll() {
-        val role = (_uiState.value.auth as? AuthState.Authenticated)?.profile?.role ?: return
-        refreshAllFor(role)
+        val session = (_uiState.value.auth as? AuthState.Authenticated)?.session ?: return
+        refreshAllFor(session)
     }
 
-    private fun refreshAllFor(role: UserRole) {
-        when (role) {
-            UserRole.STAFF -> loadCatalog()
-            UserRole.MANAGER -> {
-                loadCatalog()
-                loadManagerData()
-            }
+    private fun refreshAllFor(session: UserSession) {
+        loadCatalog()
+        if (session.isAdmin) {
+            loadManagerData()
+            loadAdminCatalog()
+        }
+    }
+
+    fun switchBranch(branchId: String) {
+        val session = (_uiState.value.auth as? AuthState.Authenticated)?.session ?: return
+        if (session.activeBranchId == branchId || _uiState.value.isBranchSwitching) return
+        if (!session.canAccessBranch(branchId)) {
+            _uiState.update { it.copy(errorMessage = "دسترسی به این شعبه مجاز نیست.") }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isBranchSwitching = true,
+                errorMessage = null,
+                successMessage = null,
+            )
+        }
+        scope.launch {
+            repository.setActiveBranch(branchId).fold(
+                onSuccess = { updated ->
+                    _uiState.update {
+                        it.copy(
+                            auth = AuthState.Authenticated(updated),
+                            isBranchSwitching = false,
+                            catalog = emptyList(),
+                            supervisorDraft = SupervisorDraftState(),
+                            manager = ManagerDashboardState(),
+                            admin = AdminInventoryState(),
+                        )
+                    }
+                    refreshAllFor(updated)
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isBranchSwitching = false,
+                            errorMessage = error.message ?: "تغییر شعبه ناموفق بود.",
+                        )
+                    }
+                },
+            )
         }
     }
 
@@ -133,7 +269,10 @@ class PilotViewModel(
     }
 
     fun setDraftNote(note: String) {
+        val draft = _uiState.value.supervisorDraft
+        if (draft.isSubmitting || draft.restored) return
         _uiState.update { it.copy(supervisorDraft = it.supervisorDraft.copy(note = note)) }
+        persistDraft()
     }
 
     fun addPresetToDraft(item: CatalogItem, preset: UnitPreset) {
@@ -153,6 +292,8 @@ class PilotViewModel(
     }
 
     private fun addOrMergeDraftLine(item: CatalogItem, quantityBase: Double, label: String) {
+        val draft = _uiState.value.supervisorDraft
+        if (draft.isSubmitting || draft.restored) return
         _uiState.update { state ->
             val existing = state.supervisorDraft.draftLines.find { it.itemId == item.id }
             val newLines = if (existing == null) {
@@ -184,9 +325,12 @@ class PilotViewModel(
                 successMessage = null,
             )
         }
+        persistDraft()
     }
 
     fun removeDraftLine(itemId: String) {
+        val draft = _uiState.value.supervisorDraft
+        if (draft.isSubmitting || draft.restored) return
         _uiState.update { state ->
             state.copy(
                 supervisorDraft = state.supervisorDraft.copy(
@@ -194,6 +338,7 @@ class PilotViewModel(
                 ),
             )
         }
+        persistDraft()
     }
 
     fun clearDraft() {
@@ -202,6 +347,9 @@ class PilotViewModel(
 
     fun submitDispatch() {
         val draft = _uiState.value.supervisorDraft
+        if (draft.isSubmitting || draft.restored || (storage != null && draft.context == null)) return
+        val submittedRecords = records
+        val submittedId = requestId
         if (draft.draftLines.isEmpty()) {
             _uiState.update { it.copy(errorMessage = "پیش‌نویس حواله خالی است.") }
             return
@@ -212,15 +360,28 @@ class PilotViewModel(
                 shiftLabel = draft.shiftLabel,
                 note = draft.note.trim().ifBlank { null },
                 lines = draft.draftLines,
+                context = draft.context,
+                requestId = submittedId,
             ).fold(
                 onSuccess = { dispatchId ->
+                    val cleared = runCatching {
+                        if (submittedRecords?.draft()?.requestId == submittedId) submittedRecords?.clearDraft()
+                    }
+                    if (records !== submittedRecords) return@fold
+                    requestId = null
+                    val now = localShiftTime()
+                    val active = draft.context?.takeIf {
+                        it.appliesOn(now.date.toString(), ShiftSlot.atHour(now.hour))
+                    }
                     _uiState.update {
                         it.copy(
                             supervisorDraft = SupervisorDraftState(
+                                context = active,
                                 shiftLabel = draft.shiftLabel,
                                 lastSubmittedDispatchId = dispatchId,
                             ),
                             successMessage = "حواله شیفت با موفقیت ثبت شد.",
+                            errorMessage = if (cleared.isFailure) "پاک کردن پیش‌نویس محلی ممکن نشد." else null,
                         )
                     }
                 },
@@ -324,6 +485,242 @@ class PilotViewModel(
                         it.copy(
                             manager = it.manager.copy(isAdjusting = false),
                             errorMessage = error.message ?: "ثبت تعدیل ناموفق بود.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun loadAdminCatalog() {
+        val session = (_uiState.value.auth as? AuthState.Authenticated)?.session ?: return
+        if (!session.isAdmin) return
+        _uiState.update { it.copy(admin = it.admin.copy(isLoading = true)) }
+        scope.launch {
+            repository.getAdminCatalog().fold(
+                onSuccess = { items ->
+                    _uiState.update {
+                        it.copy(admin = it.admin.copy(items = items, isLoading = false))
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            admin = it.admin.copy(isLoading = false),
+                            errorMessage = error.message ?: "بارگذاری فهرست مدیریتی ناموفق بود.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun beginCreateCatalogItem() {
+        _uiState.update {
+            it.copy(
+                admin = it.admin.copy(
+                    editor = CatalogEditorState(minStock = "0"),
+                    lastCommitCount = null,
+                ),
+            )
+        }
+    }
+
+    fun beginEditCatalogItem(item: CatalogItem) {
+        _uiState.update {
+            it.copy(
+                admin = it.admin.copy(
+                    editor = CatalogEditorState(
+                        itemId = item.id,
+                        sku = item.sku.orEmpty(),
+                        nameFa = item.name,
+                        unit = item.baseUnit,
+                        minStock = formatQuantity(item.safetyStockBase),
+                        category = item.category.ifBlank { CatalogEditorState.DEFAULT_CATEGORY },
+                        isActive = item.isActive,
+                    ),
+                    lastCommitCount = null,
+                ),
+            )
+        }
+    }
+
+    fun cancelCatalogEditor() {
+        _uiState.update { it.copy(admin = it.admin.copy(editor = null)) }
+    }
+
+    private fun updateCatalogEditor(transform: (CatalogEditorState) -> CatalogEditorState) {
+        _uiState.update { state ->
+            state.copy(admin = state.admin.copy(editor = state.admin.editor?.let(transform)))
+        }
+    }
+
+    fun setEditorSku(value: String) = updateCatalogEditor { it.copy(sku = value) }
+
+    fun setEditorName(value: String) = updateCatalogEditor { it.copy(nameFa = value) }
+
+    fun setEditorUnit(value: String) = updateCatalogEditor { it.copy(unit = value) }
+
+    fun setEditorMinStock(value: String) = updateCatalogEditor { it.copy(minStock = value) }
+
+    fun setEditorCategory(value: String) = updateCatalogEditor { it.copy(category = value) }
+
+    fun setEditorActive(value: Boolean) = updateCatalogEditor { it.copy(isActive = value) }
+
+    fun saveCatalogEditor() {
+        val editor = _uiState.value.admin.editor ?: return
+        val minStock = parseNonNegativeNumber(editor.minStock)
+        if (minStock == null) {
+            _uiState.update { it.copy(errorMessage = "حداقل موجودی معتبر نیست.") }
+            return
+        }
+        if (editor.sku.isBlank() || editor.nameFa.isBlank() || editor.unit.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "کد، نام و واحد کالا الزامی است.") }
+            return
+        }
+        val draft = CatalogItemDraft(
+            id = editor.itemId,
+            sku = editor.sku,
+            nameFa = editor.nameFa,
+            unit = editor.unit,
+            minStock = minStock,
+            category = editor.category.trim().ifBlank { CatalogEditorState.DEFAULT_CATEGORY },
+            isActive = editor.isActive,
+        )
+        updateCatalogEditor { it.copy(isSaving = true) }
+        _uiState.update { it.copy(errorMessage = null, successMessage = null) }
+        scope.launch {
+            repository.saveCatalogItem(draft).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            admin = it.admin.copy(editor = null),
+                            successMessage = if (editor.isEditing) {
+                                "کالا با موفقیت ویرایش شد."
+                            } else {
+                                "کالای جدید ثبت شد."
+                            },
+                        )
+                    }
+                    loadAdminCatalog()
+                    loadCatalog()
+                    loadManagerData()
+                },
+                onFailure = { error ->
+                    updateCatalogEditor { it.copy(isSaving = false) }
+                    _uiState.update {
+                        it.copy(errorMessage = error.message ?: "ذخیره کالا ناموفق بود.")
+                    }
+                },
+            )
+        }
+    }
+
+    fun toggleCatalogItemActive(item: CatalogItem) {
+        if (_uiState.value.admin.togglingItemId != null) return
+        _uiState.update {
+            it.copy(
+                admin = it.admin.copy(togglingItemId = item.id),
+                errorMessage = null,
+                successMessage = null,
+            )
+        }
+        scope.launch {
+            repository.setCatalogItemActive(item.id, !item.isActive).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            admin = it.admin.copy(togglingItemId = null),
+                            successMessage = if (item.isActive) "کالا غیرفعال شد." else "کالا فعال شد.",
+                        )
+                    }
+                    loadAdminCatalog()
+                    loadCatalog()
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            admin = it.admin.copy(togglingItemId = null),
+                            errorMessage = error.message ?: "تغییر وضعیت کالا ناموفق بود.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun setCatalogImportText(text: String) {
+        _uiState.update {
+            it.copy(
+                admin = it.admin.copy(importText = text, preview = null, lastCommitCount = null),
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun parseCatalogImportPreview() {
+        val state = _uiState.value
+        val text = state.admin.importText
+        if (text.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "ابتدا محتوای فایل CSV یا TSV را وارد کنید.") }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                admin = it.admin.copy(isParsing = true, preview = null, lastCommitCount = null),
+                errorMessage = null,
+                successMessage = null,
+            )
+        }
+        scope.launch {
+            val preview = parseCatalogImport(text, state.admin.items)
+            _uiState.update {
+                it.copy(admin = it.admin.copy(preview = preview, isParsing = false))
+            }
+        }
+    }
+
+    fun commitCatalogImport() {
+        val preview = _uiState.value.admin.preview
+        if (preview == null) {
+            _uiState.update { it.copy(errorMessage = "ابتدا فایل را بررسی کنید.") }
+            return
+        }
+        if (!preview.canCommit) {
+            _uiState.update { it.copy(errorMessage = "فایل خطا دارد یا سطر قابل ثبتی ندارد.") }
+            return
+        }
+        val rows = preview.validNew + preview.validUpdates
+        _uiState.update {
+            it.copy(
+                admin = it.admin.copy(isCommitting = true),
+                errorMessage = null,
+                successMessage = null,
+            )
+        }
+        scope.launch {
+            repository.importCatalogItems(rows).fold(
+                onSuccess = { count ->
+                    _uiState.update {
+                        it.copy(
+                            admin = it.admin.copy(
+                                isCommitting = false,
+                                importText = "",
+                                preview = null,
+                                lastCommitCount = count,
+                            ),
+                            successMessage = "«${toPersianDigits("$count")}» کالا ثبت یا به‌روزرسانی شد.",
+                        )
+                    }
+                    loadAdminCatalog()
+                    loadCatalog()
+                    loadManagerData()
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            admin = it.admin.copy(isCommitting = false),
+                            errorMessage = error.message ?: "ثبت فهرست کالا ناموفق بود.",
                         )
                     }
                 },

@@ -79,6 +79,7 @@ import org.example.project.ui.state.SupervisorDraftState
 @Composable
 fun SupervisorDispatchScreen(
     userName: String,
+    branchName: String?,
     catalog: List<CatalogItem>,
     categories: List<String>,
     draft: SupervisorDraftState,
@@ -87,7 +88,6 @@ fun SupervisorDispatchScreen(
     successMessage: String?,
     onRefresh: () -> Unit,
     onLogout: () -> Unit,
-    onShiftChange: (String) -> Unit,
     onSearchChange: (String) -> Unit,
     onCategoryChange: (String?) -> Unit,
     onAddPreset: (CatalogItem, UnitPreset) -> Unit,
@@ -111,7 +111,7 @@ fun SupervisorDispatchScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             AppTopBar(
-                roleLabel = "مسئول شیفت",
+                roleLabel = if (branchName.isNullOrBlank()) "مسئول شیفت" else "مسئول شیفت • $branchName",
                 userName = userName,
                 isRefreshing = isCatalogLoading,
                 onRefresh = onRefresh,
@@ -165,7 +165,6 @@ fun SupervisorDispatchScreen(
                             draft = draft,
                             isCatalogLoading = isCatalogLoading,
                             customInputs = customInputs,
-                            onShiftChange = onShiftChange,
                             onSearchChange = onSearchChange,
                             onCategoryChange = onCategoryChange,
                             onAddPreset = onAddPreset,
@@ -210,7 +209,6 @@ fun SupervisorDispatchScreen(
                             draft = draft,
                             isCatalogLoading = isCatalogLoading,
                             customInputs = customInputs,
-                            onShiftChange = onShiftChange,
                             onSearchChange = onSearchChange,
                             onCategoryChange = onCategoryChange,
                             onAddPreset = onAddPreset,
@@ -263,7 +261,6 @@ private fun CatalogWorkspaceColumn(
     draft: SupervisorDraftState,
     isCatalogLoading: Boolean,
     customInputs: MutableMap<String, String>,
-    onShiftChange: (String) -> Unit,
     onSearchChange: (String) -> Unit,
     onCategoryChange: (String?) -> Unit,
     onAddPreset: (CatalogItem, UnitPreset) -> Unit,
@@ -281,12 +278,6 @@ private fun CatalogWorkspaceColumn(
             bottom = if (isWide) 16.dp else 112.dp,
         ),
     ) {
-        item {
-            ShiftSegmentedSelector(
-                selectedShift = draft.shiftLabel,
-                onShiftChange = onShiftChange,
-            )
-        }
 
         item {
             OutlinedTextField(
@@ -447,7 +438,7 @@ private fun CatalogWorkspaceColumn(
 }
 
 @Composable
-private fun ShiftSegmentedSelector(
+internal fun ShiftSegmentedSelector(
     selectedShift: String,
     onShiftChange: (String) -> Unit,
 ) {

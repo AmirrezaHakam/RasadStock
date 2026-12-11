@@ -27,4 +27,5 @@ data class ReorderSummaryItem(
     @SerialName("est_days_remaining") val estDaysRemaining: Double? = null,
     @SerialName("suggested_biweekly_order") val suggestedBiweeklyOrder: Double,
     @SerialName("stock_status") val stockStatus: StockStatus,
+    @SerialName("branch_id") val branchId: String? = null,
 )

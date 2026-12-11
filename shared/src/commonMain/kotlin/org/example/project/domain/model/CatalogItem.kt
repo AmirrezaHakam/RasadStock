@@ -10,5 +10,8 @@ data class CatalogItem(
     val category: String,
     @SerialName("base_unit") val baseUnit: String,
     @SerialName("safety_stock_base") val safetyStockBase: Double = 0.0,
+    val sku: String? = null,
+    @SerialName("branch_id") val branchId: String? = null,
+    @SerialName("is_active") val isActive: Boolean = true,
     val presets: List<UnitPreset> = emptyList(),
 )

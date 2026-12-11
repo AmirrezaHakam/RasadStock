@@ -151,6 +151,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
         jsMain.dependencies {
+            implementation(libs.ktor.client.js)
             implementation(libs.wrappers.browser)
         }
         wasmJsMain.dependencies {

@@ -1,26 +1,53 @@
 ﻿package org.example.project.data
 
+import org.example.project.domain.model.*
+
+import org.example.project.domain.model.CatalogImportRow
 import org.example.project.domain.model.CatalogItem
+import org.example.project.domain.model.CatalogItemDraft
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.MovementType
 import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.ShiftDispatchRecord
 import org.example.project.domain.model.UserProfile
+import org.example.project.domain.model.UserSession
 
 interface InventoryRepository {
 
-    suspend fun signIn(email: String, password: String): Result<UserProfile>
+    suspend fun signIn(email: String, password: String): Result<UserSession>
 
     suspend fun signOut(): Result<Unit>
 
-    suspend fun currentUserProfile(): Result<UserProfile?>
+    suspend fun cachedUserId(): String?
+
+    suspend fun currentSession(): Result<UserSession?>
+
+    suspend fun currentUserProfile(): Result<UserProfile?> = currentSession().map { it?.profile }
+
+    suspend fun setActiveBranch(branchId: String): Result<UserSession>
 
     suspend fun getCatalogWithPresets(): Result<List<CatalogItem>>
+
+    suspend fun getAdminCatalog(): Result<List<CatalogItem>>
+
+    suspend fun saveCatalogItem(draft: CatalogItemDraft): Result<CatalogItem>
+
+    suspend fun setCatalogItemActive(itemId: String, isActive: Boolean): Result<Unit>
+
+    suspend fun importCatalogItems(rows: List<CatalogImportRow>): Result<Int>
+
+    suspend fun supervisors(branch: String): Result<List<ShiftSupervisor>>
+    suspend fun addSupervisor(branch: String, name: String): Result<Unit>
+    suspend fun deactivateSupervisor(branch: String, id: String): Result<Unit>
+    suspend fun shiftLists(branch: String): Result<List<ShiftList>>
+    suspend fun shiftItems(list: ShiftList): Result<List<ShiftItem>>
 
     suspend fun submitShiftDispatch(
         shiftLabel: String,
         note: String?,
         lines: List<DispatchDraftLine>,
+        context: ActiveShiftContext? = null,
+        requestId: String? = null,
     ): Result<String>
 
     suspend fun getReorderSummary(): Result<List<ReorderSummaryItem>>

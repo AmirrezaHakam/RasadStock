@@ -40,8 +40,17 @@ fun parseInstantOrNull(iso: String?): Instant? {
 fun formatJalaliDateTime(isoTimestamp: String?): String {
     val instant = parseInstantOrNull(isoTimestamp) ?: return ""
     val local = (instant + TEHRAN_OFFSET).toLocalDateTime(TimeZone.UTC)
-    val (jy, jm, jd) = gregorianToJalali(local.year, local.month.number, local.day)
-    val raw = "${jy}/${jm.toString().padStart(2, '0')}/${jd.toString().padStart(2, '0')} - " +
-        "${local.hour.toString().padStart(2, '0')}:${local.minute.toString().padStart(2, '0')}"
-    return toPersianDigits(raw)
+    return formatShiftDate(local.date.toString()) + " - " + formatShiftTime(local)
 }
+
+fun formatShiftDate(isoDate: String): String {
+    val date = kotlinx.datetime.LocalDate.parse(isoDate)
+    val (year, month, day) = gregorianToJalali(date.year, date.month.number, date.day)
+    return toPersianDigits(listOf(year.toString().padStart(4, '0'), month.toString().padStart(2, '0'),
+        day.toString().padStart(2, '0')).joinToString("/"))
+}
+
+fun formatShiftTime(local: kotlinx.datetime.LocalDateTime): String =
+    toPersianDigits(local.hour.toString().padStart(2, '0') + ":" + local.minute.toString().padStart(2, '0'))
+
+expect fun localShiftTime(instant: Instant = kotlin.time.Clock.System.now(), zoneId: String? = null): kotlinx.datetime.LocalDateTime

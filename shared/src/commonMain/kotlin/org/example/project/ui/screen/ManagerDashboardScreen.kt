@@ -61,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.example.project.domain.model.Branch
+import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.MovementType
 import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.ShiftDispatchRecord
@@ -75,9 +77,12 @@ import org.example.project.platform.exportCsvFile
 import org.example.project.theme.AppThemeTokens
 import org.example.project.ui.components.AppIcons
 import org.example.project.ui.components.AppTopBar
+import org.example.project.ui.components.BranchSelector
 import org.example.project.ui.components.InlineFeedbackBanner
 import org.example.project.ui.components.RasadCard
 import org.example.project.ui.components.StatusBadge
+import org.example.project.ui.state.AdminInventoryActions
+import org.example.project.ui.state.AdminInventoryState
 import org.example.project.ui.state.StockStatusFilter
 
 private val TableShape = RoundedCornerShape(14.dp)
@@ -100,16 +105,24 @@ private const val MAX_DAYS_SCALE = 30.0
 @Composable
 fun ManagerDashboardScreen(
     managerName: String,
+    shiftFeed: @Composable () -> Unit,
+    supervisorDirectory: @Composable () -> Unit,
+    branches: List<Branch>,
+    activeBranchId: String?,
+    isBranchSwitching: Boolean,
     summary: List<ReorderSummaryItem>,
     dispatches: List<ShiftDispatchRecord>,
     statusFilter: StockStatusFilter,
     orderOverrides: Map<String, String>,
     isLoading: Boolean,
     isAdjusting: Boolean,
+    admin: AdminInventoryState,
+    adminActions: AdminInventoryActions,
     errorMessage: String?,
     successMessage: String?,
     onRefresh: () -> Unit,
     onLogout: () -> Unit,
+    onBranchChange: (String) -> Unit,
     onFilterChange: (StockStatusFilter) -> Unit,
     onOrderOverrideChange: (String, String) -> Unit,
     onOrderOverrideReset: (String) -> Unit,
@@ -149,6 +162,14 @@ fun ManagerDashboardScreen(
                     .widthIn(max = 1280.dp)
                     .fillMaxSize(),
             ) {
+                BranchSelector(
+                    branches = branches,
+                    activeBranchId = activeBranchId,
+                    isSwitching = isBranchSwitching,
+                    onSelect = onBranchChange,
+                    modifier = Modifier.padding(horizontal = horizontal, vertical = 4.dp),
+                )
+
                 ManagerTabBar(
                     selectedTab = selectedTab,
                     isCompact = isCompact,
@@ -177,14 +198,16 @@ fun ManagerDashboardScreen(
                         onSubmitAdjustment = onSubmitAdjustment,
                     )
 
-                    1 -> DispatchFeedTab(
-                        dispatches = dispatches,
-                        summary = summary,
-                        isLoading = isLoading,
-                        horizontal = horizontal,
-                    )
+                    1 -> {
+                        var showHistory by rememberSaveable { mutableStateOf(false) }
+                        TextButton(onClick = { showHistory = !showHistory }) {
+                            Text(if (showHistory) "فهرست تجمیعی شیفت‌ها" else "مشاهده حواله‌های جداگانه")
+                        }
+                        if (showHistory) DispatchFeedTab(dispatches, summary, isLoading, horizontal)
+                        else shiftFeed()
+                    }
 
-                    else -> OrderTab(
+                    2 -> OrderTab(
                         summary = summary,
                         orderOverrides = orderOverrides,
                         isTableCompact = isTableCompact,
@@ -206,6 +229,14 @@ fun ManagerDashboardScreen(
                             }
                         },
                     )
+
+                    else -> AdminInventoryTab(
+                        supervisorDirectory = supervisorDirectory,
+                        admin = admin,
+                        actions = adminActions,
+                        isCompact = isCompact,
+                        horizontal = horizontal,
+                    )
                 }
             }
         }
@@ -224,6 +255,7 @@ private fun ManagerTabBar(
         ManagerTab("وضعیت موجودی", AppIcons.InventoryBox),
         ManagerTab("تاریخچه حواله‌ها", AppIcons.History),
         ManagerTab("سفارش دوهفته‌ای", AppIcons.OrderList),
+        ManagerTab("مدیریت کالا", AppIcons.Tune),
     )
     Row(
         modifier = Modifier

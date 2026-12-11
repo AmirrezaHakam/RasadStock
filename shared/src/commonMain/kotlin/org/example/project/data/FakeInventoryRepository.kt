@@ -2,8 +2,16 @@
 
 package org.example.project.data
 
+import org.example.project.domain.model.*
+
+import kotlin.math.abs
 import kotlin.uuid.Uuid
+import org.example.project.domain.model.Branch
+import org.example.project.domain.model.BranchMembership
+import org.example.project.domain.model.BranchRole
+import org.example.project.domain.model.CatalogImportRow
 import org.example.project.domain.model.CatalogItem
+import org.example.project.domain.model.CatalogItemDraft
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.MovementType
 import org.example.project.domain.model.ReorderSummaryItem
@@ -13,6 +21,7 @@ import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.model.UserProfile
 import org.example.project.domain.model.UserRole
+import org.example.project.domain.model.UserSession
 
 class FakeInventoryRepository(
     seedItems: List<CatalogItem> = defaultCatalog(),
@@ -20,47 +29,246 @@ class FakeInventoryRepository(
     private val nowIso: () -> String = { "2026-03-20T08:30:00Z" },
 ) : InventoryRepository {
 
-    private val items = seedItems.toMutableList()
+    private val branches = listOf(
+        Branch(id = DEFAULT_BRANCH_ID, code = "main", name = "شعبه اصلی"),
+        Branch(id = SECOND_BRANCH_ID, code = "north", name = "شعبه شمال"),
+    )
+    private val items = seedItems
+        .map { if (it.branchId == null) it.copy(branchId = DEFAULT_BRANCH_ID) else it }
+        .toMutableList()
+    private val directory = listOf(
+        "نسرین یزدان پرست",
+        "صدرا طریقی",
+        "علیرضا میرجمالی",
+        "شایان جهانمنش",
+    ).map { ShiftSupervisor(Uuid.random().toString(), DEFAULT_BRANCH_ID, it) }.toMutableList()
+
+    override suspend fun supervisors(branch: String) = runCatching {
+        require(requireBranchId() == branch)
+        directory.filter { it.branchId == branch && it.isActive }
+    }
+
+    override suspend fun addSupervisor(branch: String, name: String) = runCatching {
+        requireAdmin()
+        require(branch == requireBranchId() && name.isNotBlank())
+        val index = directory.indexOfFirst { it.branchId == branch && it.fullName == name.trim() }
+        if (index >= 0) directory[index] = directory[index].copy(isActive = true)
+        else directory += ShiftSupervisor(Uuid.random().toString(), branch, name.trim())
+    }
+
+    override suspend fun deactivateSupervisor(branch: String, id: String) = runCatching {
+        requireAdmin()
+        require(branch == requireBranchId())
+        val index = directory.indexOfFirst { it.id == id && it.branchId == branch }
+        directory[index] = directory[index].copy(isActive = false)
+    }
+
+    private fun ShiftDispatchRecord.date() = context?.shiftDateIso ?: submittedAtIso.orEmpty().take(10)
+    private fun ShiftDispatchRecord.slot() = context?.shiftSlot ?: ShiftSlot.entries.first { it.label == shiftLabel }
+
+    private fun summedItems(records: List<ShiftDispatchRecord>) =
+        records.flatMap { it.lines }.groupBy { it.itemId }.map { (id, lines) ->
+            ShiftItem(id, lines.first().itemName, items.firstOrNull { it.id == id }?.baseUnit.orEmpty(),
+                lines.sumOf { -it.deltaBase })
+        }.sortedBy { it.name }
+
+    override suspend fun shiftLists(branch: String) = runCatching {
+        require(branch == requireBranchId())
+        dispatches.filter { it.branchId == branch }.groupBy { it.date() to it.slot() }.map { (key, records) ->
+            val latest = records.maxBy { it.submittedAtIso.orEmpty() }
+            val latestNamed = records.asReversed()
+                .filter { !it.context?.supervisorName.isNullOrBlank() }
+                .maxByOrNull { it.submittedAtIso.orEmpty() }
+            val totals = summedItems(records)
+            ShiftList(branch, key.first, key.second, latestNamed?.context?.supervisorName.orEmpty(),
+                latest.submittedAtIso.orEmpty(), records.size, totals.size, totals.sumOf { it.quantity })
+        }.sortedByDescending { it.lastUpdated }
+    }
+
+    override suspend fun shiftItems(list: ShiftList) = runCatching {
+        require(list.branchId == requireBranchId())
+        summedItems(dispatches.filter { it.branchId == list.branchId && it.date() == list.date && it.slot() == list.slot })
+    }
+
     private val movements = mutableListOf<StockMovementRecord>()
     private val dispatches = mutableListOf<ShiftDispatchRecord>()
     private var currentUser: UserProfile? = initialUser
+    private var activeBranchId: String? = if (initialUser == null) null else DEFAULT_BRANCH_ID
 
-    override suspend fun signIn(email: String, password: String): Result<UserProfile> = runCatching {
+    override suspend fun signIn(email: String, password: String): Result<UserSession> = runCatching {
         require(email.isNotBlank()) { "Email must not be blank" }
         require(password.isNotBlank()) { "Password must not be blank" }
         val role = if (email.contains("manager")) UserRole.MANAGER else UserRole.STAFF
-        UserProfile(
+        val profile = UserProfile(
             id = "user-${role.name.lowercase()}",
             fullName = if (role == UserRole.MANAGER) "مدیر انبار" else "انباردار شیفت",
             role = role,
-        ).also { currentUser = it }
+            branchId = DEFAULT_BRANCH_ID,
+        )
+        currentUser = profile
+        activeBranchId = null
+        buildSession(profile, preferredBranchId = null)
     }
 
     override suspend fun signOut(): Result<Unit> = runCatching {
         currentUser = null
+        activeBranchId = null
     }
 
-    override suspend fun currentUserProfile(): Result<UserProfile?> = runCatching {
-        currentUser
+    override suspend fun cachedUserId() = currentUser?.id
+
+    override suspend fun currentSession(): Result<UserSession?> = runCatching {
+        currentUser?.let { buildSession(it, activeBranchId) }
+    }
+
+    override suspend fun setActiveBranch(branchId: String): Result<UserSession> = runCatching {
+        val profile = currentUser ?: error("Authentication required")
+        val session = buildSession(profile, activeBranchId)
+        require(session.canAccessBranch(branchId)) { "دسترسی به این شعبه مجاز نیست." }
+        buildSession(profile, branchId)
     }
 
     override suspend fun getCatalogWithPresets(): Result<List<CatalogItem>> = runCatching {
-        items.sortedBy { it.name }
+        val branchId = requireBranchId()
+        items.filter { it.branchId == branchId && it.isActive }.sortedBy { it.name }
+    }
+
+    override suspend fun getAdminCatalog(): Result<List<CatalogItem>> = runCatching {
+        requireAdmin()
+        val branchId = requireBranchId()
+        items.filter { it.branchId == branchId }.sortedBy { it.name }
+    }
+
+    override suspend fun saveCatalogItem(draft: CatalogItemDraft): Result<CatalogItem> = runCatching {
+        requireAdmin()
+        val branchId = requireBranchId()
+        val sku = draft.sku.trim()
+        val name = draft.nameFa.trim()
+        val unit = draft.unit.trim()
+        val category = draft.category.trim().ifBlank { "عمومی" }
+        require(sku.isNotEmpty()) { "کد کالا الزامی است." }
+        require(name.isNotEmpty()) { "نام کالا الزامی است." }
+        require(unit.isNotEmpty()) { "واحد کالا الزامی است." }
+        require(draft.minStock >= 0.0 && !draft.minStock.isNaN() && !draft.minStock.isInfinite()) {
+            "حداقل موجودی معتبر نیست."
+        }
+
+        val branchItems = items.filter { it.branchId == branchId }
+        val duplicate = branchItems.filter { it.id != draft.id }
+        require(duplicate.none { it.sku?.trim().equals(sku, ignoreCase = true) }) {
+            "کد کالا «$sku» قبلاً در این شعبه ثبت شده است."
+        }
+        require(duplicate.none { it.name.trim().equals(name, ignoreCase = true) }) {
+            "نام کالا «$name» قبلاً در این شعبه ثبت شده است."
+        }
+
+        if (draft.id == null) {
+            val created = CatalogItem(
+                id = Uuid.random().toString(),
+                name = name,
+                category = category,
+                baseUnit = unit,
+                safetyStockBase = draft.minStock,
+                sku = sku,
+                branchId = branchId,
+                isActive = draft.isActive,
+            )
+            items += created
+            created
+        } else {
+            val index = items.indexOfFirst { it.id == draft.id && it.branchId == branchId }
+            require(index >= 0) { "کالای مورد نظر در این شعبه پیدا نشد." }
+            val updated = items[index].copy(
+                name = name,
+                category = category,
+                baseUnit = unit,
+                safetyStockBase = draft.minStock,
+                sku = sku,
+                isActive = draft.isActive,
+            )
+            items[index] = updated
+            updated
+        }
+    }
+
+    override suspend fun setCatalogItemActive(itemId: String, isActive: Boolean): Result<Unit> = runCatching {
+        requireAdmin()
+        val branchId = requireBranchId()
+        val index = items.indexOfFirst { it.id == itemId && it.branchId == branchId }
+        require(index >= 0) { "کالای مورد نظر در این شعبه پیدا نشد." }
+        items[index] = items[index].copy(isActive = isActive)
+    }
+
+    override suspend fun importCatalogItems(rows: List<CatalogImportRow>): Result<Int> = runCatching {
+        requireAdmin()
+        val branchId = requireBranchId()
+        rows.forEach { row ->
+            require(row.sku.isNotBlank()) { "کد کالا در سطر ${row.rowNumber} خالی است." }
+            require(row.nameFa.isNotBlank()) { "نام کالا در سطر ${row.rowNumber} خالی است." }
+            require(row.unit.isNotBlank()) { "واحد کالا در سطر ${row.rowNumber} خالی است." }
+        }
+        val branchItems = items.filter { it.branchId == branchId }
+        val byId = branchItems.associateBy { it.id }
+        val bySku = branchItems.mapNotNull { item ->
+            item.sku?.trim()?.takeIf { it.isNotEmpty() }?.lowercase()?.let { it to item }
+        }.toMap()
+        val byName = branchItems.associateBy { it.name.trim().lowercase() }
+
+        rows.forEach { row ->
+            val matched = row.existingItemId?.let(byId::get)
+                ?: bySku[row.sku.trim().lowercase()]
+                ?: byName[row.nameFa.trim().lowercase()]
+            val category = row.category.trim().ifBlank { "عمومی" }
+            if (matched == null) {
+                items += CatalogItem(
+                    id = Uuid.random().toString(),
+                    name = row.nameFa.trim(),
+                    category = category,
+                    baseUnit = row.unit.trim(),
+                    safetyStockBase = row.minStock,
+                    sku = row.sku.trim(),
+                    branchId = branchId,
+                    isActive = row.isActive,
+                )
+            } else {
+                val index = items.indexOfFirst { it.id == matched.id }
+                items[index] = items[index].copy(
+                    name = row.nameFa.trim(),
+                    category = category,
+                    baseUnit = row.unit.trim(),
+                    safetyStockBase = row.minStock,
+                    sku = row.sku.trim(),
+                    isActive = row.isActive,
+                )
+            }
+        }
+        rows.size
     }
 
     override suspend fun submitShiftDispatch(
         shiftLabel: String,
         note: String?,
         lines: List<DispatchDraftLine>,
+        context: ActiveShiftContext?,
+        requestId: String?,
     ): Result<String> = runCatching {
-        val user = currentUser ?: error("Authentication required")
+        val session = currentSession().getOrThrow() ?: error("Authentication required")
+        val branchId = session.activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
         require(shiftLabel.isNotBlank()) { "Shift label must not be blank" }
         require(lines.isNotEmpty()) { "A dispatch needs at least one line" }
         lines.forEach { line ->
             require(line.quantityBase > 0.0) { "Quantity must be positive for item ${line.itemId}" }
         }
 
-        val dispatchId = Uuid.random().toString()
+        require(context == null || context.branchId == branchId)
+        val confirmedContext = if (context != null && context.supervisorId == null) {
+            require(context.supervisorName.isNotBlank()) { "Substitute name is required" }
+            context.copy(supervisorName = context.supervisorName.trim())
+        } else {
+            context
+        }
+        val dispatchId = requestId ?: Uuid.random().toString()
+        if (dispatches.any { it.id == dispatchId }) return@runCatching dispatchId
         val submittedAt = nowIso()
         val movementRecords = lines.map { line ->
             StockMovementRecord(
@@ -70,33 +278,41 @@ class FakeInventoryRepository(
                 dispatchId = dispatchId,
                 deltaBase = -line.quantityBase,
                 movementType = MovementType.WITHDRAWAL,
-                reportedBy = user.id,
+                reportedBy = session.profile.id,
                 note = line.displaySummary,
                 createdAtIso = submittedAt,
+                branchId = branchId,
             )
         }
         movements += movementRecords
         dispatches += ShiftDispatchRecord(
             id = dispatchId,
             shiftLabel = shiftLabel,
-            submittedBy = user.id,
-            submittedByName = user.fullName,
+            submittedBy = session.profile.id,
+            submittedByName = session.profile.fullName,
             note = note,
             submittedAtIso = submittedAt,
             lines = movementRecords,
+            context = confirmedContext,
+            branchId = branchId,
         )
         dispatchId
     }
 
     override suspend fun getReorderSummary(): Result<List<ReorderSummaryItem>> = runCatching {
-        items.map { item ->
+        val branchId = requireBranchId()
+        items.filter { it.branchId == branchId }.map { item ->
             val currentStock = movements
-                .filter { it.itemId == item.id }
+                .filter { it.itemId == item.id && it.branchId == branchId }
                 .sumOf { it.deltaBase }
                 .let { item.safetyStockBase * 2 + it }
             val avgDailyBurn = movements
-                .filter { it.itemId == item.id && it.movementType == MovementType.WITHDRAWAL }
-                .sumOf { kotlin.math.abs(it.deltaBase) } / 14.0
+                .filter {
+                    it.itemId == item.id &&
+                        it.branchId == branchId &&
+                        it.movementType == MovementType.WITHDRAWAL
+                }
+                .sumOf { abs(it.deltaBase) } / 14.0
             val estDaysRemaining = if (avgDailyBurn > 0) currentStock / avgDailyBurn else null
             val suggested = ((avgDailyBurn * 14.0) + item.safetyStockBase - currentStock).coerceAtLeast(0.0)
             val status = when {
@@ -115,12 +331,17 @@ class FakeInventoryRepository(
                 estDaysRemaining = estDaysRemaining,
                 suggestedBiweeklyOrder = suggested,
                 stockStatus = status,
+                branchId = branchId,
             )
         }
     }
 
     override suspend fun getRecentDispatches(limit: Int): Result<List<ShiftDispatchRecord>> = runCatching {
-        dispatches.sortedByDescending { it.submittedAtIso.orEmpty() }.take(limit)
+        val branchId = requireBranchId()
+        dispatches
+            .filter { it.branchId == branchId }
+            .sortedByDescending { it.submittedAtIso.orEmpty() }
+            .take(limit)
     }
 
     override suspend fun recordManagerAdjustment(
@@ -129,39 +350,117 @@ class FakeInventoryRepository(
         type: MovementType,
         note: String?,
     ): Result<String> = runCatching {
-        val user = currentUser ?: error("Authentication required")
+        val session = currentSession().getOrThrow() ?: error("Authentication required")
+        require(session.isAdmin) { "این عملیات فقط برای مدیر شعبه مجاز است." }
+        val branchId = session.activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
         require(type != MovementType.WITHDRAWAL) { "Use submitShiftDispatch for withdrawals" }
         require(deltaBase != 0.0) { "Adjustment must not be zero" }
         if (type == MovementType.RESTOCK) require(deltaBase > 0.0) { "Restock adjustment must be positive" }
-        require(items.any { it.id == itemId }) { "Unknown item: $itemId" }
+        val item = items.firstOrNull { it.id == itemId && it.branchId == branchId }
+            ?: error("Unknown item: $itemId")
 
         val movementId = Uuid.random().toString()
-        val itemName = items.first { it.id == itemId }.name
         movements += StockMovementRecord(
             id = movementId,
             itemId = itemId,
-            itemName = itemName,
+            itemName = item.name,
             dispatchId = null,
             deltaBase = deltaBase,
             movementType = type,
-            reportedBy = user.id,
+            reportedBy = session.profile.id,
             note = note,
             createdAtIso = nowIso(),
+            branchId = branchId,
         )
         movementId
     }
 
-    companion object {
-        val DEFAULT_STAFF = UserProfile(id = "staff-1", fullName = "انباردار شیفت", role = UserRole.STAFF)
-        val DEFAULT_MANAGER = UserProfile(id = "manager-1", fullName = "مدیر انبار", role = UserRole.MANAGER)
+    private fun buildSession(profile: UserProfile, preferredBranchId: String?): UserSession {
+        val memberships = membershipsFor(profile)
+        val visibleBranches = if (profile.role == UserRole.MANAGER) {
+            branches
+        } else {
+            branches.filter { branch -> memberships.any { it.branchId == branch.id } }
+        }
+        val allowedBranchIds = buildSet {
+            addAll(memberships.map { it.branchId })
+            profile.branchId?.let(::add)
+            if (profile.role == UserRole.MANAGER) addAll(branches.map { it.id })
+        }
+        val resolvedBranchId = sequenceOf(
+            preferredBranchId,
+            memberships.firstOrNull { it.role == BranchRole.SUPERVISOR }?.branchId,
+            profile.branchId,
+            visibleBranches.firstOrNull()?.id,
+        ).filterNotNull().firstOrNull { it in allowedBranchIds }
+            ?: visibleBranches.firstOrNull()?.id
 
-        fun defaultCatalog(): List<CatalogItem> = listOf(
+        activeBranchId = resolvedBranchId
+        return UserSession(
+            profile = profile,
+            branches = visibleBranches,
+            memberships = memberships,
+            activeBranchId = resolvedBranchId,
+        )
+    }
+
+    private fun membershipsFor(profile: UserProfile): List<BranchMembership> =
+        if (profile.role == UserRole.MANAGER) {
+            branches.map { branch ->
+                BranchMembership(
+                    id = "membership-${profile.id}-${branch.id}",
+                    userId = profile.id,
+                    branchId = branch.id,
+                    role = BranchRole.ADMIN,
+                )
+            }
+        } else {
+            listOf(
+                BranchMembership(
+                    id = "membership-${profile.id}-$DEFAULT_BRANCH_ID",
+                    userId = profile.id,
+                    branchId = DEFAULT_BRANCH_ID,
+                    role = BranchRole.SUPERVISOR,
+                ),
+            )
+        }
+
+    private suspend fun requireBranchId(): String =
+        activeBranchId ?: currentSession().getOrThrow()?.activeBranchId
+        ?: error("شعبه فعال انتخاب نشده است.")
+
+    private suspend fun requireAdmin(): UserSession {
+        val session = currentSession().getOrThrow() ?: error("Authentication required")
+        require(session.isAdmin) { "این عملیات فقط برای مدیر شعبه مجاز است." }
+        return session
+    }
+
+    companion object {
+        const val DEFAULT_BRANCH_ID = "branch-main"
+        const val SECOND_BRANCH_ID = "branch-north"
+
+        val DEFAULT_STAFF = UserProfile(
+            id = "staff-1",
+            fullName = "انباردار شیفت",
+            role = UserRole.STAFF,
+            branchId = DEFAULT_BRANCH_ID,
+        )
+        val DEFAULT_MANAGER = UserProfile(
+            id = "manager-1",
+            fullName = "مدیر انبار",
+            role = UserRole.MANAGER,
+            branchId = DEFAULT_BRANCH_ID,
+        )
+
+        fun defaultCatalog(branchId: String = DEFAULT_BRANCH_ID): List<CatalogItem> = listOf(
             CatalogItem(
                 id = "item-milk",
                 name = "شیر پرچرب",
                 category = "لبنیات",
                 baseUnit = "میلی‌لیتر",
                 safetyStockBase = 5000.0,
+                sku = "MILK-001",
+                branchId = branchId,
                 presets = listOf(
                     UnitPreset("p-milk-1", "item-milk", "۱ بطری (۱ لیتر)", 1000.0, 1),
                     UnitPreset("p-milk-2", "item-milk", "۱ کارتن (۶ عدد)", 6000.0, 2),
@@ -173,6 +472,8 @@ class FakeInventoryRepository(
                 category = "قهوه",
                 baseUnit = "گرم",
                 safetyStockBase = 2000.0,
+                sku = "BEANS-001",
+                branchId = branchId,
                 presets = listOf(
                     UnitPreset("p-beans-1", "item-beans", "۱ بسته (۱ کیلو)", 1000.0, 1),
                     UnitPreset("p-beans-2", "item-beans", "نصف بسته", 500.0, 2),
@@ -184,6 +485,8 @@ class FakeInventoryRepository(
                 category = "بسته‌بندی",
                 baseUnit = "عدد",
                 safetyStockBase = 100.0,
+                sku = "CUP-001",
+                branchId = branchId,
                 presets = listOf(
                     UnitPreset("p-cup-1", "item-cup", "۱ بسته (۵۰ عدد)", 50.0, 1),
                 ),

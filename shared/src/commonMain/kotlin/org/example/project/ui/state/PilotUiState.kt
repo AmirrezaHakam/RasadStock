@@ -1,16 +1,20 @@
 package org.example.project.ui.state
 
+import org.example.project.domain.model.CatalogImportPreview
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.ShiftDispatchRecord
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UserProfile
+import org.example.project.domain.model.UserSession
 
 sealed interface AuthState {
     data object LoggedOut : AuthState
     data object Loading : AuthState
-    data class Authenticated(val profile: UserProfile) : AuthState
+    data class Authenticated(val session: UserSession) : AuthState {
+        val profile: UserProfile get() = session.profile
+    }
 }
 
 enum class StockStatusFilter(val label: String, val status: StockStatus?) {
@@ -21,6 +25,8 @@ enum class StockStatusFilter(val label: String, val status: StockStatus?) {
 }
 
 data class SupervisorDraftState(
+    val context: org.example.project.domain.model.ActiveShiftContext? = null,
+    val restored: Boolean = false,
     val shiftLabel: String = SHIFT_OPTIONS.first(),
     val searchQuery: String = "",
     val categoryFilter: String? = null,
@@ -43,12 +49,60 @@ data class ManagerDashboardState(
     val isAdjusting: Boolean = false,
 )
 
+data class CatalogEditorState(
+    val itemId: String? = null,
+    val sku: String = "",
+    val nameFa: String = "",
+    val unit: String = "",
+    val minStock: String = "",
+    val category: String = DEFAULT_CATEGORY,
+    val isActive: Boolean = true,
+    val isSaving: Boolean = false,
+) {
+    val isEditing: Boolean get() = itemId != null
+
+    companion object {
+        const val DEFAULT_CATEGORY = "عمومی"
+    }
+}
+
+data class AdminInventoryState(
+    val items: List<CatalogItem> = emptyList(),
+    val isLoading: Boolean = false,
+    val editor: CatalogEditorState? = null,
+    val importText: String = "",
+    val preview: CatalogImportPreview? = null,
+    val isParsing: Boolean = false,
+    val isCommitting: Boolean = false,
+    val lastCommitCount: Int? = null,
+    val togglingItemId: String? = null,
+)
+
+data class AdminInventoryActions(
+    val onCreateItem: () -> Unit,
+    val onEditItem: (CatalogItem) -> Unit,
+    val onToggleItemActive: (CatalogItem) -> Unit,
+    val onCancelEditor: () -> Unit,
+    val onSaveItem: () -> Unit,
+    val onSkuChange: (String) -> Unit,
+    val onNameChange: (String) -> Unit,
+    val onUnitChange: (String) -> Unit,
+    val onMinStockChange: (String) -> Unit,
+    val onCategoryChange: (String) -> Unit,
+    val onActiveChange: (Boolean) -> Unit,
+    val onImportTextChange: (String) -> Unit,
+    val onParseImport: () -> Unit,
+    val onCommitImport: () -> Unit,
+)
+
 data class PilotUiState(
     val auth: AuthState = AuthState.LoggedOut,
     val errorMessage: String? = null,
     val successMessage: String? = null,
+    val isBranchSwitching: Boolean = false,
     val catalog: List<CatalogItem> = emptyList(),
     val isCatalogLoading: Boolean = false,
     val supervisorDraft: SupervisorDraftState = SupervisorDraftState(),
     val manager: ManagerDashboardState = ManagerDashboardState(),
+    val admin: AdminInventoryState = AdminInventoryState(),
 )

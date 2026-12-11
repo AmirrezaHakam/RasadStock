@@ -17,4 +17,5 @@ data class UserProfile(
     val id: String,
     @SerialName("full_name") val fullName: String,
     val role: UserRole,
+    @SerialName("branch_id") val branchId: String? = null,
 )

@@ -27,6 +27,24 @@ fun parsePositiveNumber(input: String): Double? {
     return value
 }
 
+fun parseNonNegativeNumber(input: String): Double? {
+    val normalized = normalizeToAsciiDigits(input).trim()
+    if (normalized.isEmpty()) return null
+    val value = normalized.toDoubleOrNull() ?: return null
+    if (value < 0.0 || value.isNaN() || value.isInfinite()) return null
+    return value
+}
+
+fun normalizeDigitsInText(input: String): String = buildString(input.length) {
+    input.forEach { char ->
+        when (char) {
+            in PERSIAN_ZERO..PERSIAN_NINE -> append('0' + (char - PERSIAN_ZERO))
+            in ARABIC_ZERO..ARABIC_NINE -> append('0' + (char - ARABIC_ZERO))
+            else -> append(char)
+        }
+    }
+}
+
 fun toPersianDigits(input: String): String = buildString(input.length) {
     input.forEach { char ->
         append(if (char in '0'..'9') PERSIAN_ZERO + (char - '0') else char)

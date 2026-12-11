@@ -1,0 +1,173 @@
+@file:OptIn(kotlin.time.ExperimentalTime::class)
+
+package org.example.project.ui
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlin.test.*
+import kotlin.time.Instant
+import org.example.project.data.*
+import org.example.project.domain.model.*
+import org.example.project.domain.util.*
+import org.example.project.platform.*
+import org.example.project.ui.state.PilotViewModel
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ShiftWorkflowTest {
+    private val branch = FakeInventoryRepository.DEFAULT_BRANCH_ID
+    private val date = "2024-03-20"
+    private val context = ActiveShiftContext(branch, date, ShiftSlot.NIGHT, "person", "سرشیفت دو", ShiftSlot.MORNING)
+    private val beans = DispatchDraftLine("item-beans", "قهوه", "گرم", 2.0, "۲ گرم")
+
+    @Test
+    fun localClockUsesDeviceZoneAndFourPmBoundary() {
+        val utc = Instant.parse("2024-03-19T21:15:00Z")
+        val local = localShiftTime(utc, "Asia/Tehran")
+        assertEquals("۱۴۰۳/۰۱/۰۱", formatShiftDate(local.date.toString()))
+        assertEquals("۰۰:۴۵", formatShiftTime(local))
+        assertEquals("۱۴۰۲/۱۲/۲۹", formatShiftDate(localShiftTime(utc, "UTC").date.toString()))
+        assertEquals(ShiftSlot.MORNING, ShiftSlot.atHour(15))
+        assertEquals(ShiftSlot.NIGHT, ShiftSlot.atHour(16))
+    }
+
+    private class MemoryStorage : DraftStorage {
+        val data = mutableMapOf<String, String>()
+        override fun read(key: String) = data[key]
+        override fun write(key: String, value: String?) {
+            if (value == null) data.remove(key) else data[key] = value
+        }
+    }
+
+    @Test
+    fun draftSurvivesReopeningAndFailedSubmission() = runTest {
+        val storage = MemoryStorage()
+        val repo = FakeInventoryRepository()
+        val user = FakeInventoryRepository.DEFAULT_STAFF.id
+        val first = PilotViewModel(repo, this, storage)
+        advanceUntilIdle()
+        first.restoreShift(user, branch, date, ShiftSlot.MORNING)
+        first.confirmShift(context)
+        val item = first.uiState.value.catalog.first()
+        first.addCustomQuantityToDraft(item, "۳")
+        first.setDraftNote("دوم")
+        val records = ShiftRecords(storage, user, branch)
+        val saved = assertNotNull(records.draft())
+        assertEquals(3.0, saved.items.getValue(item.id).quantityBase)
+        assertEquals("دوم", saved.note)
+        assertNull(ShiftRecords(storage, user, "other").draft())
+        assertNull(ShiftRecords(storage, "other", branch).context())
+
+        var offline = true
+        val connection = object : InventoryRepository by repo {
+            override suspend fun currentSession(): Result<UserSession?> =
+                if (offline) Result.failure(Exception("offline")) else repo.currentSession()
+
+            override suspend fun submitShiftDispatch(shiftLabel: String, note: String?, lines: List<DispatchDraftLine>,
+                context: ActiveShiftContext?, requestId: String?): Result<String> =
+                if (offline) Result.failure(Exception("offline"))
+                else repo.submitShiftDispatch(shiftLabel, note, lines, context, requestId)
+        }
+        val reopened = PilotViewModel(connection, this, storage)
+        advanceUntilIdle()
+        assertEquals(listOf(item.id), reopened.uiState.value.catalog.map { it.id })
+        assertTrue(reopened.uiState.value.auth is org.example.project.ui.state.AuthState.Authenticated)
+        reopened.restoreShift(user, branch, date, ShiftSlot.MORNING)
+        assertTrue(reopened.uiState.value.supervisorDraft.restored)
+        reopened.resumeDraft()
+        reopened.submitDispatch()
+        advanceUntilIdle()
+        assertEquals(saved, records.draft())
+        offline = false
+        reopened.submitDispatch()
+        advanceUntilIdle()
+        assertNull(records.draft())
+        assertEquals(context, records.context())
+        reopened.restoreShift(user, branch, date, ShiftSlot.MORNING)
+        assertEquals(context, reopened.uiState.value.supervisorDraft.context)
+        reopened.restoreShift(user, branch, date, ShiftSlot.NIGHT)
+        assertEquals(context, reopened.uiState.value.supervisorDraft.context)
+        records.confirm(context.copy(shiftSlot = ShiftSlot.MORNING))
+        reopened.restoreShift(user, branch, date, ShiftSlot.NIGHT)
+        assertNull(reopened.uiState.value.supervisorDraft.context)
+    }
+
+    @Test
+    fun substituteDraftSurvivesReopeningAndAppearsInAdminShiftList() = runTest {
+        val storage = MemoryStorage()
+        val repo = FakeInventoryRepository()
+        val user = FakeInventoryRepository.DEFAULT_STAFF.id
+        val substitute = context.copy(supervisorId = null, supervisorName = "مریم احمدی")
+        val first = PilotViewModel(repo, this, storage)
+        advanceUntilIdle()
+        first.restoreShift(user, branch, date, ShiftSlot.MORNING)
+        first.confirmShift(substitute)
+        val item = first.uiState.value.catalog.first()
+        first.addCustomQuantityToDraft(item, "۳")
+
+        val records = ShiftRecords(storage, user, branch)
+        val saved = assertNotNull(records.draft())
+        assertNull(saved.context.supervisorId)
+        assertEquals(substitute.supervisorName, saved.context.supervisorName)
+        assertEquals(3.0, saved.items.getValue(item.id).quantityBase)
+
+        val reopened = PilotViewModel(repo, this, storage)
+        advanceUntilIdle()
+        reopened.restoreShift(user, branch, date, ShiftSlot.MORNING)
+        assertTrue(reopened.uiState.value.supervisorDraft.restored)
+        assertEquals(substitute, reopened.uiState.value.supervisorDraft.context)
+        reopened.resumeDraft()
+        reopened.submitDispatch()
+        advanceUntilIdle()
+
+        assertNull(records.draft())
+        assertEquals(substitute, records.context())
+        repo.signIn("manager@demo.local", "pass").getOrThrow()
+        val list = repo.shiftLists(branch).getOrThrow().single()
+        assertEquals(substitute.supervisorName, list.supervisorName)
+        assertEquals(1, list.submissions)
+        assertEquals(3.0, repo.shiftItems(list).getOrThrow().single().quantity)
+    }
+
+    @Test
+    fun blankSubstituteNamesAreRejected() = runTest {
+        val repo = FakeInventoryRepository()
+        for (name in listOf("", " \t ")) {
+            val substitute = context.copy(supervisorId = null, supervisorName = name)
+            val result = repo.submitShiftDispatch(substitute.shiftSlot.label, null, listOf(beans), substitute)
+            assertIs<IllegalArgumentException>(result.exceptionOrNull())
+        }
+        assertTrue(repo.shiftLists(branch).getOrThrow().isEmpty())
+    }
+
+    @Test
+    fun defaultBranchHasFourNamedShiftLeads() = runTest {
+        val repo = FakeInventoryRepository()
+        assertEquals(
+            setOf("نسرین یزدان پرست", "صدرا طریقی", "علیرضا میرجمالی", "شایان جهانمنش"),
+            repo.supervisors(branch).getOrThrow().map { it.fullName }.toSet(),
+        )
+    }
+
+    @Test
+    fun batchesGroupByBranchDateAndSlotAndRetryCountsOnce() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        suspend fun submit(id: String, ctx: ActiveShiftContext, qty: Double) {
+            repo.submitShiftDispatch(ctx.shiftSlot.label, null, listOf(beans.copy(quantityBase = qty)), ctx, id).getOrThrow()
+        }
+        submit("one", context, 2.0)
+        submit("one", context, 2.0)
+        submit("two", context, 3.0)
+        submit("morning", context.copy(shiftSlot = ShiftSlot.MORNING), 4.0)
+        submit("tomorrow", context.copy(shiftDateIso = "2024-03-21"), 6.0)
+        val lists = repo.shiftLists(branch).getOrThrow()
+        assertEquals(3, lists.size)
+        val night = lists.single { it.date == date && it.slot == ShiftSlot.NIGHT }
+        assertEquals(2, night.submissions)
+        assertEquals(1, night.itemCount)
+        assertEquals(5.0, repo.shiftItems(night).getOrThrow().single().quantity)
+        val other = repo.currentSession().getOrThrow()!!.branches.first { it.id != branch }.id
+        repo.setActiveBranch(other).getOrThrow()
+        assertTrue(repo.shiftLists(other).getOrThrow().isEmpty())
+    }
+}

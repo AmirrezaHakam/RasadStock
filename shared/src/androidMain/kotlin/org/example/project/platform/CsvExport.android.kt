@@ -5,6 +5,8 @@ import android.content.Intent
 
 object AndroidContextHolder {
     var appContext: Context? = null
+    var textFilePicker: (() -> Unit)? = null
+    var onTextFilePicked: ((String?) -> Unit)? = null
 }
 
 actual fun exportCsvFile(fileName: String, csvContent: String): Boolean {
@@ -26,4 +28,16 @@ actual fun exportCsvFile(fileName: String, csvContent: String): Boolean {
         context.startActivity(chooser)
         true
     }.getOrDefault(false)
+}
+
+actual fun pickTextFile(onPicked: (String?) -> Unit): Boolean {
+    val launcher = AndroidContextHolder.textFilePicker ?: return false
+    AndroidContextHolder.onTextFilePicked = onPicked
+    return runCatching {
+        launcher()
+        true
+    }.getOrElse {
+        AndroidContextHolder.onTextFilePicked = null
+        false
+    }
 }
