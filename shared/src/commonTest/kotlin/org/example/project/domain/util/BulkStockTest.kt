@@ -71,6 +71,31 @@ class BulkStockTest {
     }
 
     @Test
+    fun exportedDeficitIsUnchangedButAnEditedNegativeCountIsRejected() {
+        val deficitSummary = summary.map { if (it.itemId == "cup") it.copy(currentStock = -5.0) else it }
+        val template = buildStockCountTemplate(catalog, deficitSummary)
+        val changed = template.replace("M2,ماگ,عدد,10.0,10.0,", "M2,ماگ,عدد,10.0,12.0,")
+        val preview = parseBulkStock(changed, catalog, deficitSummary, MovementType.AUDIT)
+        assertTrue(preview.canCommit)
+        assertEquals(0.0, preview.rows.first().delta)
+        assertEquals(listOf("mug"), preview.changes.map { it.item?.id })
+        val editedNegative = changed.replace("-5.0,-5.0", "-5.0,-6.0")
+        assertFalse(parseBulkStock(editedNegative, catalog, deficitSummary, MovementType.AUDIT).canCommit)
+    }
+
+    @Test
+    fun skuMatchingPrefersExactCaseAndAcceptsUniqueCaseInsensitiveMatch() {
+        val exact = mug.copy(sku = "c1")
+        val unique = parseBulkStock("c1;12", catalog, summary, MovementType.AUDIT)
+        assertEquals("cup", unique.changes.single().item?.id)
+        val caseSensitive = parseBulkStock("c1;12", listOf(cup, exact), summary, MovementType.AUDIT)
+        assertEquals("mug", caseSensitive.changes.single().item?.id)
+        val ambiguous = parseBulkStock("cAb;12", listOf(cup.copy(sku = "CAB"), mug.copy(sku = "Cab")), summary, MovementType.AUDIT)
+        assertFalse(ambiguous.canCommit)
+        assertTrue(ambiguous.rows.single().error.orEmpty().contains("چند کالا"))
+    }
+
+    @Test
     fun exportedTemplateHasBomAndRoundTripsAsUnchangedAudit() {
         val template = buildStockCountTemplate(catalog + mug.copy(id = "inactive", isActive = false), summary)
         assertTrue(template.startsWith("\uFEFFsku,name,unit,current_stock,new_stock,note\r\n"))

@@ -51,12 +51,14 @@ fun parseBulkStock(
     val rows = parseDelimitedRows(text, delimiter, requireClosedQuotes = true)
     val activeItems = catalog.filter { it.isActive }
     val bySku = activeItems.filter { !it.sku.isNullOrBlank() }.groupBy { normalizeDigitsInText(it.sku.orEmpty().trim()) }
+    val byFoldedSku = bySku.entries.groupBy({ it.key.lowercase() }, { it.value }).mapValues { it.value.flatten() }
     val byName = activeItems.groupBy { it.name.trim().lowercase() }
     val balances = summary.associateBy { it.itemId }
 
     fun header(cells: List<String>) = cells.map { it.trim().lowercase() }
     val headers = rows.firstOrNull()?.let { header(it.cells) }.orEmpty()
     val hasHeader = headers.any { it in skuHeaders || it in nameHeaders } && headers.any { it in quantityHeaders }
+    val templateStockColumn = headers.indexOf("current_stock")
     val parsed = rows.drop(if (hasHeader) 1 else 0).filterNot { hasHeader && header(it.cells) == headers }.map { row ->
         fun cell(index: Int) = row.cells.getOrNull(index)?.trim().orEmpty()
         val sku = cell(if (hasHeader) headers.indexOfFirst { it in skuHeaders } else 0)
@@ -68,10 +70,18 @@ fun parseBulkStock(
         }
         val quantityColumn = if (hasHeader) headers.indexOfFirst { it in quantityHeaders } else if (hasNameColumn) 2 else 1
         val identifier = sku.ifBlank { name }
-        val matches = bySku[normalizeDigitsInText(sku)] ?: byName[name.lowercase()].orEmpty()
+        val normalizedSku = normalizeDigitsInText(sku)
+        val matches = bySku[normalizedSku] ?: byFoldedSku[normalizedSku.lowercase()] ?: byName[name.lowercase()].orEmpty()
         val item = matches.singleOrNull()
         val current = item?.let { balances[it.id]?.currentStock }
-        val quantity = stockAdjustmentQuantity(cell(quantityColumn), type)
+        val rawQuantity = cell(quantityColumn)
+        // Exported templates may carry forward an existing deficit without requesting a movement.
+        val unchangedDeficit = current?.takeIf {
+            type == MovementType.AUDIT && it < 0 && headers.getOrNull(quantityColumn) == "new_stock" &&
+                normalizeToAsciiDigits(cell(templateStockColumn)).toDoubleOrNull() == it &&
+                normalizeToAsciiDigits(rawQuantity).toDoubleOrNull() == it
+        }
+        val quantity = stockAdjustmentQuantity(rawQuantity, type) ?: unchangedDeficit
         val delta = if (quantity != null && current != null) {
             if (type == MovementType.AUDIT) quantity - current else quantity
         } else null
