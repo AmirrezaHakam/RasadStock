@@ -26,6 +26,7 @@
         #loading-spinner strong, #loading-spinner small { display: block; }
         #loading-spinner strong { margin-top: 12px; font-size: 24px; }
         .door { animation: slide 800ms cubic-bezier(.4, 0, .2, 1) infinite alternate; }
+        @media (prefers-reduced-motion: reduce) { .door { animation: none; } }
         .door-left { --travel: -21px; }
         .door-right { --travel: 21px; }
         @keyframes slide { from { transform: translateX(0); } to { transform: translateX(var(--travel)); } }
