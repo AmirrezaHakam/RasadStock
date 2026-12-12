@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>رصد انبار</title>
+  <rect width="512" height="512" fill="#3A5A40"/>
+  <g fill="#F4F3EE">
+    <path d="M112 210 256 120l144 90v177H112zm48 24v111h192V234z" fill-rule="evenodd"/>
+    <rect x="181" y="291" width="62" height="54" rx="4"/>
+    <rect x="269" y="291" width="62" height="54" rx="4"/>
+    <rect x="225" y="246" width="62" height="36" rx="4"/>
+  </g>
+</svg>
