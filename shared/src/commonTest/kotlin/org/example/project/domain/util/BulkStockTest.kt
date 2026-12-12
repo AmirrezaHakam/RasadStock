@@ -1,0 +1,83 @@
+package org.example.project.domain.util
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+import org.example.project.domain.model.CatalogItem
+import org.example.project.domain.model.MovementType
+import org.example.project.domain.model.ReorderSummaryItem
+import org.example.project.domain.model.StockStatus
+
+class BulkStockTest {
+    private val cup = CatalogItem("cup", "Cup", "مصرفی", "عدد", sku = "C1")
+    private val mug = CatalogItem("mug", "ماگ", "مصرفی", "عدد", sku = "M2")
+    private val bowl = CatalogItem("bowl", "کاسه", "مصرفی", "عدد")
+    private val catalog = listOf(cup, mug, bowl)
+    private val summary = catalog.map {
+        ReorderSummaryItem(it.id, it.name, it.category, it.baseUnit, 1.0, 10.0, 0.0,
+            suggestedBiweeklyOrder = 0.0, stockStatus = StockStatus.HEALTHY)
+    }
+
+    @Test
+    fun tsvAuditUsesExactCountsAndSkipsUnchangedRows() {
+        val result = parseBulkStock(
+            "\uFEFFsku\tname\tquantity\tnote\r\nC۱\tماگ\t۰\tکسری\r\n\tماگ\t١٢\tاضافه\n\tکاسه\t۱۰\t",
+            catalog, summary, MovementType.AUDIT,
+        )
+        assertTrue(result.canCommit)
+        assertEquals(listOf("cup", "mug", "bowl"), result.rows.map { it.item?.id })
+        assertEquals(listOf(-10.0, 2.0, 0.0), result.rows.map { it.delta })
+        assertEquals(listOf(0.0, 12.0, 10.0), result.rows.map { it.newStock })
+        assertEquals(listOf("کسری", "اضافه"), result.changes.map { it.note })
+    }
+
+    @Test
+    fun csvSupportsQuotedNotesAndHeaderlessNameFallback() {
+        val result = parseBulkStock(" cup ,۲٫۵,\"شکسته, \"\"لب‌پر\"\"\"\nM2,۳,رسید", catalog, summary, MovementType.RESTOCK)
+        assertTrue(result.canCommit)
+        assertEquals(listOf(2.5, 3.0), result.changes.map { it.delta })
+        assertEquals(listOf(12.5, 13.0), result.changes.map { it.newStock })
+        assertEquals("شکسته, \"لب‌پر\"", result.changes.first().note)
+    }
+
+    @Test
+    fun semicolonReportsDuplicatesUnmatchedAndInvalidQuantities() {
+        val result = parseBulkStock(
+            "sku;name;quantity\nC1;;۱۱\n;cup;۱۲\nUNKNOWN;;۲\nM2;;-۲\n;کاسه;abc",
+            catalog, summary, MovementType.AUDIT,
+        )
+        assertFalse(result.canCommit)
+        assertTrue(result.rows[0].error.orEmpty().contains("تکرار"))
+        assertTrue(result.rows[1].error.orEmpty().contains("تکرار"))
+        assertTrue(result.rows[2].error.orEmpty().contains("پیدا نشد"))
+        assertTrue(result.rows[3].error.orEmpty().contains("نامنفی"))
+        assertTrue(result.rows[4].error.orEmpty().contains("عددی"))
+        assertFalse(parseBulkStock("C1;۰", catalog, summary, MovementType.RESTOCK).canCommit)
+    }
+
+    @Test
+    fun tsvKeepsCommasInsideNotesAndRejectsUnclosedQuotes() {
+        val result = parseBulkStock(
+            "C1\t۲\tردیف، اول, دوم, سوم, چهارم\n\tماگ\t٣\tنام بدون کد",
+            catalog, summary, MovementType.RESTOCK,
+        )
+        assertTrue(result.canCommit)
+        assertEquals(listOf(2.0, 3.0), result.changes.map { it.delta })
+        assertFailsWith<IllegalArgumentException> {
+            parseBulkStock("C1,2,\"یادداشت ناتمام", catalog, summary, MovementType.RESTOCK)
+        }
+    }
+
+    @Test
+    fun exportedTemplateHasBomAndRoundTripsAsUnchangedAudit() {
+        val template = buildStockCountTemplate(catalog + mug.copy(id = "inactive", isActive = false), summary)
+        assertTrue(template.startsWith("\uFEFFsku,name,unit,current_stock,new_stock,note\r\n"))
+        val result = parseBulkStock(template, catalog, summary, MovementType.AUDIT)
+        assertEquals(3, result.rows.size)
+        assertEquals(listOf(0.0, 0.0, 0.0), result.rows.map { it.delta })
+        assertTrue(result.rows.all { it.error == null })
+        assertFalse(result.canCommit)
+    }
+}

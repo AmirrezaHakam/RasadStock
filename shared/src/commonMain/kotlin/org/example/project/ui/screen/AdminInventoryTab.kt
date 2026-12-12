@@ -68,6 +68,8 @@ import org.example.project.ui.state.CatalogEditorState
 internal fun AdminInventoryTab(
     admin: AdminInventoryState,
     actions: AdminInventoryActions,
+    bulkStockActions: BulkStockActions,
+    isAdjusting: Boolean,
     isCompact: Boolean,
     horizontal: Dp,
     supervisorDirectory: @Composable () -> Unit,
@@ -82,6 +84,7 @@ internal fun AdminInventoryTab(
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
         item { supervisorDirectory() }
+        bulkStockSection(admin.bulkStock, isAdjusting, bulkStockActions)
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),

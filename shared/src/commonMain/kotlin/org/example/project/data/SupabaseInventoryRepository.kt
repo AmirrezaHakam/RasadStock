@@ -3,6 +3,7 @@
 package org.example.project.data
 
 import org.example.project.domain.model.*
+import org.example.project.domain.util.StockAdjustment
 
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
@@ -439,28 +440,39 @@ class SupabaseInventoryRepository(
         type: MovementType,
         note: String?,
     ): Result<String> = runCatching {
-        require(type != MovementType.WITHDRAWAL) { "Use submitShiftDispatch for withdrawals" }
-        require(deltaBase != 0.0) { "Adjustment must not be zero" }
-        if (type == MovementType.RESTOCK) {
-            require(deltaBase > 0.0) { "Restock adjustment must be positive" }
-        }
-
-        val session = requireAdminSession()
-        val branchId = session.activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
+        val branchId = requireBranchId()
         val movementId = Uuid.random().toString()
-        client.from(TABLE_STOCK_MOVEMENTS).insert(
+        recordManagerAdjustments(branchId, type, listOf(StockAdjustment(movementId, itemId, deltaBase, note))).getOrThrow()
+        movementId
+    }
+
+    override suspend fun recordManagerAdjustments(
+        branchId: String,
+        type: MovementType,
+        adjustments: List<StockAdjustment>,
+    ): Result<Unit> = runCatching {
+        require(type == MovementType.AUDIT || type == MovementType.RESTOCK)
+        require(adjustments.isNotEmpty() && adjustments.all {
+            it.delta.isFinite() && it.delta != 0.0 && (type == MovementType.AUDIT || it.delta > 0.0)
+        }) { "مقدار تعدیل معتبر نیست." }
+        val session = requireAdminSession()
+        require(session.activeBranchId == branchId) { "شعبه فعال تغییر کرده است." }
+        val payload = adjustments.map {
             StockMovementInsert(
-                id = movementId,
+                id = it.id,
                 branchId = branchId,
-                itemId = itemId,
-                dispatchId = null,
-                deltaBase = deltaBase,
+                itemId = it.itemId,
+                deltaBase = it.delta,
                 movementType = type,
                 reportedBy = session.profile.id,
-                note = note,
-            ),
-        )
-        movementId
+                note = it.note,
+            )
+        }
+        // Retry IDs are immutable. A conflict skips the existing ledger row.
+        client.from(TABLE_STOCK_MOVEMENTS).upsert(payload) {
+            onConflict = "id"
+            ignoreDuplicates = true
+        }
     }
 
     private suspend fun buildSession(preferredBranchId: String?): UserSession? {

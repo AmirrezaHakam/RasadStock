@@ -1,5 +1,8 @@
 package org.example.project.ui.state
 
+import org.example.project.domain.model.MovementType
+import org.example.project.domain.util.BulkStockPreview
+import org.example.project.domain.util.StockAdjustment
 import org.example.project.domain.model.CatalogImportPreview
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.DispatchDraftLine
@@ -74,7 +77,16 @@ data class CatalogEditorState(
     }
 }
 
+data class BulkStockState(
+    val text: String = "",
+    val type: MovementType = MovementType.AUDIT,
+    val preview: BulkStockPreview? = null,
+    val adjustments: List<StockAdjustment> = emptyList(),
+    val isPreviewing: Boolean = false,
+)
+
 data class AdminInventoryState(
+    val bulkStock: BulkStockState = BulkStockState(),
     val items: List<CatalogItem> = emptyList(),
     val isLoading: Boolean = false,
     val editor: CatalogEditorState? = null,

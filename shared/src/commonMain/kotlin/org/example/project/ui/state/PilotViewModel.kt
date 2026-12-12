@@ -8,6 +8,10 @@ import org.example.project.domain.model.*
 import org.example.project.platform.DraftStorage
 import org.example.project.platform.ShiftRecords
 import org.example.project.domain.util.localShiftTime
+import org.example.project.domain.util.StockAdjustment
+import org.example.project.domain.util.buildStockCountTemplate
+import org.example.project.domain.util.parseBulkStock
+import org.example.project.domain.util.stockAdjustmentQuantity
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -232,7 +236,9 @@ class PilotViewModel(
 
     fun switchBranch(branchId: String) {
         val session = (_uiState.value.auth as? AuthState.Authenticated)?.session ?: return
-        if (session.activeBranchId == branchId || _uiState.value.isBranchSwitching) return
+        val state = _uiState.value
+        if (session.activeBranchId == branchId || state.isBranchSwitching || state.manager.isAdjusting ||
+            state.admin.bulkStock.isPreviewing) return
         if (!session.canAccessBranch(branchId)) {
             _uiState.update { it.copy(errorMessage = "دسترسی به این شعبه مجاز نیست.") }
             return
@@ -466,6 +472,7 @@ class PilotViewModel(
     }
 
     fun loadManagerData() {
+        if (_uiState.value.manager.isAdjusting) return
         _uiState.update { it.copy(manager = it.manager.copy(isLoading = true)) }
         scope.launch {
             val summaryResult = repository.getReorderSummary()
@@ -517,46 +524,116 @@ class PilotViewModel(
         return parsePositiveNumber(raw.orEmpty()) ?: item.suggestedBiweeklyOrder
     }
 
-    fun submitAdjustment(itemId: String, rawDelta: String, type: MovementType, note: String?) {
-        val delta = parsePositiveNumber(rawDelta)
-        if (delta == null) {
-            _uiState.update { it.copy(errorMessage = "مقدار تعدیل معتبر نیست.") }
+    fun submitAdjustment(itemId: String, rawQuantity: String, type: MovementType, note: String?) {
+        val quantity = stockAdjustmentQuantity(rawQuantity, type)
+        if (quantity == null) {
+            _uiState.update { it.copy(errorMessage = "مقدار تعدیل معتبر نیست.", successMessage = null) }
             return
         }
-        val signedDelta = when (type) {
-            MovementType.RESTOCK -> delta
-            MovementType.AUDIT -> -delta
-            MovementType.WITHDRAWAL -> {
-                _uiState.update { it.copy(errorMessage = "برای خروج کالا از ثبت حواله شیفت استفاده کنید.") }
-                return
+        commitStockAdjustments { branch ->
+            val delta = if (type == MovementType.AUDIT) {
+                val current = repository.getReorderSummary().getOrThrow().firstOrNull { it.itemId == itemId }
+                    ?: error("موجودی فعلی کالا در دسترس نیست.")
+                quantity - current.currentStock
+            } else quantity
+            if (delta == 0.0) return@commitStockAdjustments "موجودی تغییر نکرده است"
+            val adjustment = StockAdjustment(Uuid.random().toString(), itemId, delta, note?.trim()?.ifBlank { null })
+            repository.recordManagerAdjustments(branch, type, listOf(adjustment)).getOrThrow()
+            "تعدیل موجودی با موفقیت ثبت شد."
+        }
+    }
+
+    fun editBulkStock(text: String, type: MovementType) {
+        _uiState.update { state ->
+            if (state.manager.isAdjusting || state.admin.bulkStock.isPreviewing || state.isBranchSwitching) state
+            else state.copy(admin = state.admin.copy(bulkStock = BulkStockState(text, type)))
+        }
+    }
+
+    fun previewBulkStock() {
+        val state = _uiState.value
+        val session = (state.auth as? AuthState.Authenticated)?.session ?: return
+        val stock = state.admin.bulkStock
+        if (!session.isAdmin || state.isBranchSwitching || state.manager.isAdjusting || stock.isPreviewing || stock.text.isBlank()) return
+        _uiState.update { it.copy(admin = it.admin.copy(bulkStock = stock.copy(isPreviewing = true, preview = null)),
+            errorMessage = null, successMessage = null) }
+        scope.launch {
+            val result = runCatching {
+                val catalog = repository.getAdminCatalog().getOrThrow()
+                val summary = repository.getReorderSummary().getOrThrow()
+                parseBulkStock(stock.text, catalog, summary, stock.type)
+            }
+            _uiState.update { current ->
+                if ((current.auth as? AuthState.Authenticated)?.session != session || current.isBranchSwitching) current
+                else {
+                    val preview = result.getOrNull()
+                    val adjustments = preview?.changes.orEmpty().map { row ->
+                        StockAdjustment(Uuid.random().toString(), checkNotNull(row.item).id, checkNotNull(row.delta), row.note)
+                    }
+                    current.copy(admin = current.admin.copy(bulkStock = stock.copy(preview = preview, adjustments = adjustments)),
+                        errorMessage = result.exceptionOrNull()?.message ?: if (preview?.rows?.isEmpty() == true) "هیچ سطر داده‌ای پیدا نشد." else null)
+                }
             }
         }
-        _uiState.update { it.copy(manager = it.manager.copy(isAdjusting = true), errorMessage = null) }
+    }
+
+    suspend fun stockCountTemplate(): Result<String> = runCatching {
+        val session = (_uiState.value.auth as? AuthState.Authenticated)?.session ?: error("ورود لازم است.")
+        require(session.isAdmin)
+        val catalog = repository.getAdminCatalog().getOrThrow()
+        val summary = repository.getReorderSummary().getOrThrow()
+        check((_uiState.value.auth as? AuthState.Authenticated)?.session == session && !_uiState.value.isBranchSwitching) {
+            "شعبه فعال تغییر کرده است."
+        }
+        buildStockCountTemplate(catalog, summary)
+    }
+
+    fun commitBulkStock() {
+        val stock = _uiState.value.admin.bulkStock
+        val preview = stock.preview?.takeIf { it.canCommit } ?: return
+        commitStockAdjustments(resetBulk = true) { branch ->
+            if (stock.type == MovementType.AUDIT) {
+                val balances = repository.getReorderSummary().getOrThrow().associateBy { it.itemId }
+                check(preview.rows.all { balances[it.item?.id]?.currentStock == it.currentStock }) {
+                    "موجودی پس از پیش‌نمایش تغییر کرده است. دوباره پیش‌نمایش بگیرید."
+                }
+            }
+            repository.recordManagerAdjustments(branch, stock.type, stock.adjustments).getOrThrow()
+            "تغییر موجودی ${toPersianDigits(stock.adjustments.size.toString())} کالا ثبت شد."
+        }
+    }
+
+    private fun commitStockAdjustments(
+        resetBulk: Boolean = false,
+        commit: suspend (branch: String) -> String,
+    ) {
+        val state = _uiState.value
+        val session = (state.auth as? AuthState.Authenticated)?.session ?: return
+        val branch = session.activeBranchId ?: return
+        if (!session.isAdmin || state.isBranchSwitching || state.manager.isAdjusting || state.manager.isLoading ||
+            state.admin.bulkStock.isPreviewing) return
+        _uiState.update { it.copy(manager = it.manager.copy(isAdjusting = true), errorMessage = null, successMessage = null) }
         scope.launch {
-            repository.recordManagerAdjustment(
-                itemId = itemId,
-                deltaBase = signedDelta,
-                type = type,
-                note = note?.trim()?.ifBlank { null },
-            ).fold(
-                onSuccess = {
-                    _uiState.update {
-                        it.copy(
-                            manager = it.manager.copy(isAdjusting = false),
-                            successMessage = "تعدیل موجودی با موفقیت ثبت شد.",
-                        )
-                    }
-                    loadManagerData()
-                },
-                onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            manager = it.manager.copy(isAdjusting = false),
-                            errorMessage = error.message ?: "ثبت تعدیل ناموفق بود.",
-                        )
-                    }
-                },
-            )
+            val result = runCatching { commit(branch) }
+            val refreshed = if (result.isSuccess) repository.getReorderSummary() else null
+            _uiState.update { current ->
+                if ((current.auth as? AuthState.Authenticated)?.session != session) current
+                else current.copy(
+                    manager = current.manager.copy(
+                        isAdjusting = false,
+                        reorderSummary = refreshed?.getOrNull() ?: current.manager.reorderSummary,
+                    ),
+                    admin = if (resetBulk && result.isSuccess) {
+                        current.admin.copy(bulkStock = BulkStockState(type = current.admin.bulkStock.type))
+                    } else current.admin,
+                    successMessage = result.getOrNull(),
+                    errorMessage = when {
+                        result.isFailure -> result.exceptionOrNull()?.message ?: "ثبت تعدیل ناموفق بود."
+                        refreshed?.isFailure == true -> "موجودی ثبت شد، اما دریافت موجودی جدید ممکن نشد."
+                        else -> null
+                    },
+                )
+            }
         }
     }
 

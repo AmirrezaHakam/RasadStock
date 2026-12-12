@@ -20,6 +20,7 @@ import org.example.project.data.SupabaseInventoryRepository
 import org.example.project.theme.AppTheme
 import org.example.project.ui.screen.LoginScreen
 import org.example.project.ui.screen.ManagerDashboardScreen
+import org.example.project.ui.screen.BulkStockActions
 import org.example.project.ui.screen.SupervisorDispatchScreen
 import org.example.project.ui.state.AdminInventoryActions
 import org.example.project.ui.state.AuthState
@@ -95,6 +96,12 @@ fun App(
                                 key(branch) { SupervisorDirectory(repository, branch) }
                             } },
                             admin = state.admin,
+                            bulkStockActions = BulkStockActions(
+                                edit = viewModel::editBulkStock,
+                                preview = viewModel::previewBulkStock,
+                                commit = viewModel::commitBulkStock,
+                                template = viewModel::stockCountTemplate,
+                            ),
                             adminActions = AdminInventoryActions(
                                 onCreateItem = viewModel::beginCreateCatalogItem,
                                 onEditItem = viewModel::beginEditCatalogItem,

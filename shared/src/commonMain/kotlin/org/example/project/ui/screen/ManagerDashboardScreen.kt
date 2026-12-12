@@ -73,6 +73,7 @@ import org.example.project.domain.util.buildOrderTextSummary
 import org.example.project.domain.util.formatJalaliDateTime
 import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.util.parsePositiveNumber
+import org.example.project.domain.util.stockAdjustmentQuantity
 import org.example.project.domain.util.toPersianDigits
 import org.example.project.platform.exportCsvFile
 import org.example.project.theme.AppThemeTokens
@@ -121,6 +122,7 @@ fun ManagerDashboardScreen(
     isAdjusting: Boolean,
     admin: AdminInventoryState,
     adminActions: AdminInventoryActions,
+    bulkStockActions: BulkStockActions,
     errorMessage: String?,
     successMessage: String?,
     onRefresh: () -> Unit,
@@ -168,7 +170,7 @@ fun ManagerDashboardScreen(
                 BranchSelector(
                     branches = branches,
                     activeBranchId = activeBranchId,
-                    isSwitching = isBranchSwitching,
+                    isSwitching = isBranchSwitching || isAdjusting || admin.bulkStock.isPreviewing,
                     onSelect = onBranchChange,
                     modifier = Modifier.padding(horizontal = horizontal, vertical = 4.dp),
                 )
@@ -196,7 +198,7 @@ fun ManagerDashboardScreen(
                         summary = summary,
                         statusFilter = statusFilter,
                         isLoading = isLoading,
-                        isAdjusting = isAdjusting,
+                        isAdjusting = isAdjusting || isBranchSwitching || isLoading,
                         isTableCompact = isTableCompact,
                         horizontal = horizontal,
                         onFilterChange = onFilterChange,
@@ -245,6 +247,8 @@ fun ManagerDashboardScreen(
                         supervisorDirectory = supervisorDirectory,
                         admin = admin,
                         actions = adminActions,
+                        bulkStockActions = bulkStockActions,
+                        isAdjusting = isAdjusting || isBranchSwitching,
                         isCompact = isCompact,
                         horizontal = horizontal,
                     )
@@ -865,7 +869,7 @@ private fun AdjustmentDialog(
     var note by rememberSaveable(item.itemId + "_note") { mutableStateOf("") }
     var type by rememberSaveable(item.itemId + "_type") { mutableStateOf(MovementType.RESTOCK) }
 
-    val parsed = parsePositiveNumber(rawValue)
+    val parsed = stockAdjustmentQuantity(rawValue, type)
     val showError = rawValue.isNotBlank() && parsed == null
 
     AlertDialog(
@@ -893,7 +897,7 @@ private fun AdjustmentDialog(
                         modifier = Modifier.weight(1f),
                     )
                     AdjustmentTypeChip(
-                        label = "تعدیل شمارش",
+                        label = "شمارش انبار",
                         icon = AppIcons.Tune,
                         selected = type == MovementType.AUDIT,
                         onClick = { type = MovementType.AUDIT },

@@ -134,6 +134,68 @@ class PilotViewModelTest {
     }
 
     @Test
+    fun managerAuditSetsExactStockForSurplusDeficitAndUnchangedCount() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        fun stock() = vm.uiState.value.manager.reorderSummary.single { it.itemId == "item-milk" }.currentStock
+
+        val expectedSurplus = stock() + 10.0
+        vm.submitAdjustment("item-milk", expectedSurplus.toString(), MovementType.AUDIT, null)
+        advanceUntilIdle()
+        assertEquals(expectedSurplus, stock())
+
+        vm.submitAdjustment("item-milk", "۰", MovementType.AUDIT, null)
+        advanceUntilIdle()
+        assertEquals(0.0, stock())
+
+        vm.submitAdjustment("item-milk", "۰", MovementType.AUDIT, null)
+        advanceUntilIdle()
+        assertEquals("موجودی تغییر نکرده است", vm.uiState.value.successMessage)
+        assertEquals(0.0, stock())
+    }
+
+    @Test
+    fun managerBulkAuditPreviewsThenCommitsAndRefreshes() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = repo.getAdminCatalog().getOrThrow().first { it.id == "item-milk" }
+        val original = vm.uiState.value.manager.reorderSummary.single { it.itemId == item.id }.currentStock
+        vm.editBulkStock("name\tquantity\t note\n${item.name}\t۰\tشمارش", MovementType.AUDIT)
+        vm.previewBulkStock()
+        advanceUntilIdle()
+
+        val preview = assertNotNull(vm.uiState.value.admin.bulkStock.preview)
+        assertTrue(preview.canCommit)
+        assertEquals(-original, preview.changes.single().delta)
+        assertEquals(original, repo.getReorderSummary().getOrThrow().single { it.itemId == item.id }.currentStock)
+        vm.commitBulkStock()
+        advanceUntilIdle()
+        assertEquals(0.0, vm.uiState.value.manager.reorderSummary.single { it.itemId == item.id }.currentStock)
+    }
+
+    @Test
+    fun managerBulkAuditRejectsAnOutdatedPreview() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = repo.getAdminCatalog().getOrThrow().first { it.id == "item-milk" }
+        val original = repo.getReorderSummary().getOrThrow().single { it.itemId == item.id }.currentStock
+        vm.editBulkStock("name\tquantity\n${item.name}\t۰", MovementType.AUDIT)
+        vm.previewBulkStock()
+        advanceUntilIdle()
+        assertTrue(assertNotNull(vm.uiState.value.admin.bulkStock.preview).canCommit)
+
+        repo.recordManagerAdjustment(item.id, 4.0, MovementType.RESTOCK, null).getOrThrow()
+        vm.commitBulkStock()
+        advanceUntilIdle()
+
+        assertEquals("موجودی پس از پیش‌نمایش تغییر کرده است. دوباره پیش‌نمایش بگیرید.", vm.uiState.value.errorMessage)
+        assertEquals(original + 4.0, repo.getReorderSummary().getOrThrow().single { it.itemId == item.id }.currentStock)
+    }
+
+    @Test
     fun managerRestockAdjustmentRefreshesSummary() = runTest {
         val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
         val vm = PilotViewModel(repo, this)

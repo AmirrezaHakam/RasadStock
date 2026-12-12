@@ -5,7 +5,7 @@ import org.example.project.domain.model.CatalogImportRow
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.InvalidCatalogImportRow
 
-private data class ParsedRow(val lineNumber: Int, val cells: List<String>)
+internal data class ParsedRow(val lineNumber: Int, val cells: List<String>)
 
 private data class HeaderColumns(
     val sku: Int?,
@@ -255,7 +255,7 @@ fun parseCatalogImport(rawText: String, existingItems: List<CatalogItem>): Catal
 private fun cellAt(row: ParsedRow, index: Int?): String =
     if (index == null) "" else row.cells.getOrNull(index).orEmpty()
 
-private fun detectDelimiter(text: String): Char {
+internal fun detectDelimiter(text: String): Char {
     val counts = IntArray(DELIMITER_CANDIDATES.size)
     var inQuotes = false
     var nonEmptyLines = 0
@@ -288,7 +288,11 @@ private fun detectDelimiter(text: String): Char {
     return DELIMITER_CANDIDATES[counts.indexOf(max)]
 }
 
-private fun parseDelimitedRows(text: String, delimiter: Char): List<ParsedRow> {
+internal fun parseDelimitedRows(
+    text: String,
+    delimiter: Char,
+    requireClosedQuotes: Boolean = false,
+): List<ParsedRow> {
     val rows = mutableListOf<ParsedRow>()
     var cells = mutableListOf<String>()
     val field = StringBuilder()
@@ -363,6 +367,7 @@ private fun parseDelimitedRows(text: String, delimiter: Char): List<ParsedRow> {
         index++
     }
 
+    require(!requireClosedQuotes || !inQuotes) { "نقل‌قول سطر $rowStartLine بسته نشده است." }
     if (field.isNotEmpty() || cells.isNotEmpty()) {
         finishRow()
     }

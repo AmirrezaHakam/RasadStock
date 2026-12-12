@@ -3,6 +3,7 @@
 package org.example.project.data
 
 import org.example.project.domain.model.*
+import org.example.project.domain.util.StockAdjustment
 
 import org.example.project.domain.util.localShiftTime
 import kotlin.time.Duration.Companion.days
@@ -408,29 +409,41 @@ class FakeInventoryRepository(
         type: MovementType,
         note: String?,
     ): Result<String> = runCatching {
+        val branchId = requireBranchId()
+        val movementId = Uuid.random().toString()
+        recordManagerAdjustments(branchId, type, listOf(StockAdjustment(movementId, itemId, deltaBase, note))).getOrThrow()
+        movementId
+    }
+
+    override suspend fun recordManagerAdjustments(
+        branchId: String,
+        type: MovementType,
+        adjustments: List<StockAdjustment>,
+    ): Result<Unit> = runCatching {
+        require(type == MovementType.AUDIT || type == MovementType.RESTOCK)
+        require(adjustments.isNotEmpty() && adjustments.all {
+            it.delta.isFinite() && it.delta != 0.0 && (type == MovementType.AUDIT || it.delta > 0.0)
+        }) { "مقدار تعدیل معتبر نیست." }
         val session = currentSession().getOrThrow() ?: error("Authentication required")
         require(session.isAdmin) { "این عملیات فقط برای مدیر شعبه مجاز است." }
-        val branchId = session.activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
-        require(type != MovementType.WITHDRAWAL) { "Use submitShiftDispatch for withdrawals" }
-        require(deltaBase != 0.0) { "Adjustment must not be zero" }
-        if (type == MovementType.RESTOCK) require(deltaBase > 0.0) { "Restock adjustment must be positive" }
-        val item = items.firstOrNull { it.id == itemId && it.branchId == branchId }
-            ?: error("Unknown item: $itemId")
-
-        val movementId = Uuid.random().toString()
-        movements += StockMovementRecord(
-            id = movementId,
-            itemId = itemId,
-            itemName = item.name,
-            dispatchId = null,
-            deltaBase = deltaBase,
-            movementType = type,
-            reportedBy = session.profile.id,
-            note = note,
-            createdAtIso = nowIso(),
-            branchId = branchId,
-        )
-        movementId
+        require(session.activeBranchId == branchId) { "شعبه فعال تغییر کرده است." }
+        val rows = adjustments.map {
+            val item = items.firstOrNull { candidate -> candidate.id == it.itemId && candidate.branchId == branchId }
+                ?: error("کالا در شعبه فعال پیدا نشد.")
+            StockMovementRecord(
+                id = it.id,
+                itemId = it.itemId,
+                itemName = item.name,
+                deltaBase = it.delta,
+                movementType = type,
+                reportedBy = session.profile.id,
+                note = it.note,
+                createdAtIso = nowIso(),
+                branchId = branchId,
+            )
+        }
+        val existingIds = movements.mapTo(mutableSetOf()) { it.id }
+        movements += rows.filter { existingIds.add(it.id) }
     }
 
     private fun buildSession(profile: UserProfile, preferredBranchId: String?): UserSession {

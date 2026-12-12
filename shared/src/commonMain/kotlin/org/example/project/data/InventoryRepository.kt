@@ -1,6 +1,7 @@
 ﻿package org.example.project.data
 
 import org.example.project.domain.model.*
+import org.example.project.domain.util.StockAdjustment
 
 import org.example.project.domain.model.CatalogImportRow
 import org.example.project.domain.model.CatalogItem
@@ -59,6 +60,12 @@ interface InventoryRepository {
     suspend fun getItemOutflowReport(itemId: String, days: Int = 14): Result<ItemOutflowReport>
 
     suspend fun getRecentDispatches(limit: Int = 50): Result<List<ShiftDispatchRecord>>
+
+    suspend fun recordManagerAdjustments(
+        branchId: String,
+        type: MovementType,
+        adjustments: List<StockAdjustment>,
+    ): Result<Unit>
 
     suspend fun recordManagerAdjustment(
         itemId: String,
