@@ -476,20 +476,15 @@ class PilotViewModel(
         _uiState.update { it.copy(manager = it.manager.copy(isLoading = true)) }
         scope.launch {
             val summaryResult = repository.getReorderSummary()
-            val dispatchesResult = repository.getRecentDispatches()
             _uiState.update { state ->
                 val summary = summaryResult.getOrElse { emptyList() }
-                val dispatches = dispatchesResult.getOrElse { emptyList() }
-                val error = summaryResult.exceptionOrNull()?.message
-                    ?: dispatchesResult.exceptionOrNull()?.message
-                    ?: state.errorMessage
+                val error = summaryResult.exceptionOrNull()?.message ?: state.errorMessage
                 state.copy(
                     manager = state.manager.copy(
                         reorderSummary = summary,
-                        recentDispatches = dispatches,
                         isLoading = false,
                     ),
-                    errorMessage = if (summaryResult.isFailure || dispatchesResult.isFailure) error else state.errorMessage,
+                    errorMessage = if (summaryResult.isFailure) error else state.errorMessage,
                 )
             }
         }

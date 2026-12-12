@@ -46,6 +46,7 @@ interface InventoryRepository {
     suspend fun deactivateSupervisor(branch: String, id: String): Result<Unit>
     suspend fun shiftLists(branch: String): Result<List<ShiftList>>
     suspend fun shiftItems(list: ShiftList): Result<List<ShiftItem>>
+    suspend fun shiftItemsInRange(branch: String, fromDateIso: String, toDateIso: String): Result<List<ShiftItem>>
 
     suspend fun submitShiftDispatch(
         shiftLabel: String,

@@ -16,9 +16,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -26,13 +28,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.minus
 import org.example.project.data.InventoryRepository
 import org.example.project.domain.model.*
 import org.example.project.domain.util.*
+import org.example.project.platform.csvExportSuccessMessage
+import org.example.project.platform.exportCsvFile
 import org.example.project.theme.AppThemeTokens
 import org.example.project.ui.components.AppIcons
+import org.example.project.ui.components.InlineFeedbackBanner
 import org.example.project.ui.components.RasadCard
 import org.example.project.ui.components.RasadClickableCard
+import org.example.project.ui.components.RasadSegmentedSelector
 import org.example.project.ui.components.rasadFieldColors
 import org.example.project.ui.state.PilotViewModel
 import org.example.project.ui.state.SupervisorDraftState
@@ -411,12 +419,34 @@ internal fun SupervisorDirectory(repository: InventoryRepository, branch: String
     }
 }
 
+private enum class SummaryPeriod(val days: Int, val label: String) {
+    SEVEN_DAYS(7, "۷ روزه"),
+    FOURTEEN_DAYS(14, "دوهفته‌ای"),
+    THIRTY_DAYS(30, "یک‌ماهه"),
+}
+
 @Composable
 internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, refreshing: Boolean) {
     var lists by remember(branch) { mutableStateOf(emptyList<ShiftList>()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
+    var selectedPeriod by rememberSaveable(branch) { mutableStateOf(SummaryPeriod.SEVEN_DAYS) }
+    var isExportingSummary by remember(branch) { mutableStateOf(false) }
+    var feedback by remember(branch) { mutableStateOf<Pair<String, Boolean>?>(null) }
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val timeline = remember(lists) { buildShiftFeedTimeline(lists) }
+
+    suspend fun triggerCsvExport(fileName: String, csv: String) {
+        if (exportCsvFile(fileName, csv)) {
+            feedback = csvExportSuccessMessage to false
+        } else {
+            clipboard.setText(AnnotatedString(csv))
+            feedback = "دانلود مستقیم در این دستگاه ممکن نشد؛ گزارش CSV در حافظه کپی شد." to false
+        }
+    }
+
     LaunchedEffect(branch, refreshing, retry) {
         loading = true
         val result = repository.shiftLists(branch)
@@ -424,48 +454,249 @@ internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, r
         error = result.isFailure
         loading = false
     }
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (loading && lists.isEmpty()) {
-            items(3) { RasadCard(Modifier.fillMaxWidth()) { ShiftSkeleton() } }
-        } else if (error || (!loading && lists.isEmpty())) {
-            item {
-                RasadCard(Modifier.fillMaxWidth()) {
-                    if (error) {
-                        Text("دریافت فهرست ناموفق بود.", style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = { retry++ }, shape = RoundedCornerShape(8.dp)) { Text("تلاش دوباره") }
-                    } else {
-                        Text("هنوز حواله‌ای ثبت نشده است.", style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        feedback?.let { (message, isError) ->
+            InlineFeedbackBanner(
+                message = message,
+                isError = isError,
+                onDismiss = { feedback = null },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "period-summary-export") {
+                PeriodSummaryExportBar(
+                    selectedPeriod = selectedPeriod,
+                    isExporting = isExportingSummary,
+                    onSelectPeriod = { selectedPeriod = it },
+                    onExport = {
+                        if (isExportingSummary) return@PeriodSummaryExportBar
+                        isExportingSummary = true
+                        feedback = null
+                        val today = localShiftTime().date
+                        val fromDate = today.minus(selectedPeriod.days - 1, DateTimeUnit.DAY)
+                        val fromIso = fromDate.toString()
+                        val toIso = today.toString()
+                        scope.launch {
+                            repository.shiftItemsInRange(branch, fromIso, toIso)
+                                .onSuccess { items ->
+                                    if (items.isEmpty()) {
+                                        feedback = "در این بازه زمانی حواله‌ای ثبت نشده است." to false
+                                    } else {
+                                        val rangeLabel = "${selectedPeriod.label} (${formatShiftDate(fromIso)} تا ${formatShiftDate(toIso)})"
+                                        val csv = buildPeriodSummaryCsv(rangeLabel, items)
+                                        val fileName = "rasad-summary-${selectedPeriod.days}d-$toIso.csv"
+                                        triggerCsvExport(fileName, csv)
+                                    }
+                                }
+                                .onFailure {
+                                    feedback = "دریافت گزارش بازه زمانی ناموفق بود." to true
+                                }
+                            isExportingSummary = false
+                        }
+                    },
+                )
+            }
+            if (loading && lists.isEmpty()) {
+                items(3) { RasadCard(Modifier.fillMaxWidth()) { ShiftSkeleton() } }
+            } else if (error || (!loading && lists.isEmpty())) {
+                item(key = "feed-empty-or-error") {
+                    RasadCard(Modifier.fillMaxWidth()) {
+                        if (error) {
+                            Text(
+                                "دریافت فهرست ناموفق بود.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            TextButton(onClick = { retry++ }, shape = RoundedCornerShape(8.dp)) { Text("تلاش دوباره") }
+                        } else {
+                            Text(
+                                "هنوز حواله‌ای ثبت نشده است.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
+            items(timeline, key = { it.key }) { entry ->
+                when (entry) {
+                    is ShiftFeedEntry.Shift -> ConsolidatedShiftCard(
+                        list = entry.list,
+                        repository = repository,
+                        onExportCsv = ::triggerCsvExport,
+                        onFeedback = { msg, isErr -> feedback = msg to isErr },
+                    )
+                    is ShiftFeedEntry.MissingGap -> MissingShiftGapBanner(entry)
+                }
+            }
         }
-        items(lists, key = { it.date + it.slot.name }) { list -> ConsolidatedShiftCard(list, repository) }
+    }
+}
+
+@Composable
+private fun PeriodSummaryExportBar(
+    selectedPeriod: SummaryPeriod,
+    isExporting: Boolean,
+    onSelectPeriod: (SummaryPeriod) -> Unit,
+    onExport: () -> Unit,
+) {
+    val today = localShiftTime().date
+    val fromDate = today.minus(selectedPeriod.days - 1, DateTimeUnit.DAY)
+    RasadCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "گزارش تجمیعی خروج کالا",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "بازه: ${formatShiftDate(fromDate.toString())} تا ${formatShiftDate(today.toString())}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            RasadSegmentedSelector(
+                options = SummaryPeriod.entries,
+                selected = selectedPeriod,
+                label = { it.label },
+                onSelect = onSelectPeriod,
+                enabled = !isExporting,
+            )
+            Button(
+                onClick = onExport,
+                enabled = !isExporting,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (isExporting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("در حال تهیه گزارش...", style = MaterialTheme.typography.labelLarge)
+                } else {
+                    Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("دانلود گزارش اکسل (CSV)", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MissingShiftGapBanner(gap: ShiftFeedEntry.MissingGap) {
+    val status = AppThemeTokens.statusColors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = status.lowContainer,
+        contentColor = status.lowContent,
+        border = BorderStroke(1.dp, status.lowContent.copy(alpha = 0.3f)),
+    ) {
+        Box {
+            Spacer(
+                Modifier
+                    .matchParentSize()
+                    .wrapContentWidth(Alignment.Start)
+                    .width(3.dp)
+                    .background(status.lowContent),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = AppIcons.Warning,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = status.lowContent,
+                )
+                Text(
+                    text = gap.toPersianMessage(),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = status.lowContent,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConsolidatedShiftCard(list: ShiftList, repository: InventoryRepository) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+private fun ConsolidatedShiftCard(
+    list: ShiftList,
+    repository: InventoryRepository,
+    onExportCsv: suspend (fileName: String, csv: String) -> Unit,
+    onFeedback: (message: String, isError: Boolean) -> Unit,
+) {
+    var expanded by rememberSaveable(list.branchId, list.date, list.slot.name) { mutableStateOf(false) }
+    var details by remember(list.branchId, list.date, list.slot, list.lastUpdated, list.submissions) {
+        mutableStateOf<List<ShiftItem>?>(null)
+    }
+    var detailsFailed by remember(list.branchId, list.date, list.slot, list.lastUpdated, list.submissions) {
+        mutableStateOf(false)
+    }
+    var attempt by remember(list.branchId, list.date, list.slot) { mutableIntStateOf(0) }
+    var isExporting by remember(list.branchId, list.date, list.slot) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(expanded, list, attempt) {
+        if (expanded && details == null) {
+            detailsFailed = false
+            repository.shiftItems(list)
+                .onSuccess { details = it }
+                .onFailure { detailsFailed = true }
+        }
+    }
+
     RasadClickableCard(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 FlowRow(
-                    Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     ShiftBadge(list.slot)
                     if (list.hasDelayedEntry) DelayedEntryBadge()
                     ShiftPill(formatShiftDate(list.date))
-                    ShiftPill(toPersianDigits(list.submissions.toString()) + " حواله • " +
-                        toPersianDigits(list.itemCount.toString()) + " کالا")
+                    ShiftPill(
+                        toPersianDigits(list.submissions.toString()) + " حواله • " +
+                            toPersianDigits(list.itemCount.toString()) + " کالا",
+                    )
                 }
-                Icon(if (expanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
-                    if (expanded) "بستن اقلام" else "نمایش اقلام", Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    if (expanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
+                    if (expanded) "بستن اقلام" else "نمایش اقلام",
+                    Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Metadata(AppIcons.Person, "نام سرشیفت: " + list.supervisorName.ifBlank { "ثبت نشده" })
@@ -474,34 +705,78 @@ private fun ConsolidatedShiftCard(list: ShiftList, repository: InventoryReposito
                     Metadata(AppIcons.History, "آخرین بروزرسانی: " + formatShiftDate(it.date.toString()) + " • " + formatShiftTime(it))
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (expanded) "بستن اقلام" else "مشاهده اقلام",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (isExporting) return@OutlinedButton
+                        isExporting = true
+                        scope.launch {
+                            val itemsResult = details?.let { Result.success(it) } ?: repository.shiftItems(list)
+                            itemsResult
+                                .onSuccess { items ->
+                                    details = items
+                                    detailsFailed = false
+                                    if (items.isEmpty()) {
+                                        onFeedback("قلمی برای این شیفت ثبت نشده است.", false)
+                                    } else {
+                                        val csv = buildShiftCsv(list, items)
+                                        val fileName = "rasad-shift-${list.date}-${list.slot.name.lowercase()}.csv"
+                                        onExportCsv(fileName, csv)
+                                    }
+                                }
+                                .onFailure {
+                                    onFeedback("دریافت اقلام شیفت برای خروجی اکسل ناموفق بود.", true)
+                                }
+                            isExporting = false
+                        }
+                    },
+                    enabled = !isExporting,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    if (isExporting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("در حال آماده‌سازی...", style = MaterialTheme.typography.labelMedium)
+                    } else {
+                        Icon(AppIcons.Download, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("دانلود اکسل", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
             if (expanded) {
                 HorizontalDivider(thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outlineVariant)
-                ConsolidatedItems(list, repository)
+                ConsolidatedItems(details = details, failed = detailsFailed, onRetry = { attempt++ })
             }
         }
     }
 }
 
 @Composable
-private fun ConsolidatedItems(list: ShiftList, repository: InventoryRepository) {
-    var details by remember(list) { mutableStateOf<List<ShiftItem>?>(null) }
-    var failed by remember(list) { mutableStateOf(false) }
-    var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(list, attempt) {
-        failed = false
-        repository.shiftItems(list).onSuccess { details = it }.onFailure { failed = true }
-    }
+private fun ConsolidatedItems(details: List<ShiftItem>?, failed: Boolean, onRetry: () -> Unit) {
     when {
-        failed -> TextButton(onClick = { attempt++ }, shape = RoundedCornerShape(8.dp)) { Text("تلاش دوباره") }
+        failed -> TextButton(onClick = onRetry, shape = RoundedCornerShape(8.dp)) { Text("تلاش دوباره") }
         details == null -> ShiftSkeleton()
-        details.orEmpty().isEmpty() -> Text(
+        details.isEmpty() -> Text(
             text = "قلمی برای این شیفت ثبت نشده است.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         else -> {
-            val rows = details.orEmpty()
-            rows.forEachIndexed { index, item ->
+            details.forEachIndexed { index, item ->
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -521,7 +796,7 @@ private fun ConsolidatedItems(list: ShiftList, repository: InventoryRepository) 
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                if (index < rows.lastIndex) {
+                if (index < details.lastIndex) {
                     HorizontalDivider(thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 }
             }

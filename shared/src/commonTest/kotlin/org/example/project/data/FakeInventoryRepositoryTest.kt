@@ -278,4 +278,32 @@ class FakeInventoryRepositoryTest {
         assertNotNull(tea)
         assertEquals(300.0, tea.safetyStockBase)
     }
+
+    @Test
+    fun shiftItemsInRangeAggregatesAcrossShiftsAndRespectsDateBounds() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val branch = FakeInventoryRepository.DEFAULT_BRANCH_ID
+        val milk = DispatchDraftLine("item-milk", "شیر پرچرب", "میلی‌لیتر", 1000.0, "۱ بطری")
+        val beans = DispatchDraftLine("item-beans", "دانه قهوه", "گرم", 500.0, "نصف بسته")
+
+        fun ctx(date: String, slot: ShiftSlot) =
+            ActiveShiftContext(branch, date, slot, "sup-1", "سرشیفت تست")
+
+        repo.submitShiftDispatch(ShiftSlot.MORNING.label, null, listOf(milk), ctx("2024-03-18", ShiftSlot.MORNING)).getOrThrow()
+        repo.submitShiftDispatch(ShiftSlot.MORNING.label, null, listOf(milk, beans), ctx("2024-03-20", ShiftSlot.MORNING)).getOrThrow()
+        repo.submitShiftDispatch(ShiftSlot.NIGHT.label, null, listOf(milk.copy(quantityBase = 2000.0)), ctx("2024-03-22", ShiftSlot.NIGHT)).getOrThrow()
+        repo.submitShiftDispatch(ShiftSlot.MORNING.label, null, listOf(beans.copy(quantityBase = 900.0)), ctx("2024-03-25", ShiftSlot.MORNING)).getOrThrow()
+
+        val inRange = repo.shiftItemsInRange(branch, "2024-03-20", "2024-03-22").getOrThrow()
+        assertEquals(2, inRange.size)
+        val beansRow = inRange.single { it.itemId == "item-beans" }
+        val milkRow = inRange.single { it.itemId == "item-milk" }
+        assertEquals(500.0, beansRow.quantity)
+        assertEquals("گرم", beansRow.unit)
+        assertEquals(3000.0, milkRow.quantity)
+        assertEquals("میلی‌لیتر", milkRow.unit)
+
+        val emptyRange = repo.shiftItemsInRange(branch, "2024-03-10", "2024-03-17").getOrThrow()
+        assertTrue(emptyRange.isEmpty())
+    }
 }

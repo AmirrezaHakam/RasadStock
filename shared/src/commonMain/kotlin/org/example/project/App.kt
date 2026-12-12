@@ -84,7 +84,6 @@ fun App(
                             activeBranchId = session.activeBranchId,
                             isBranchSwitching = state.isBranchSwitching,
                             summary = state.manager.reorderSummary,
-                            dispatches = state.manager.recentDispatches,
                             statusFilter = state.manager.statusFilter,
                             orderOverrides = state.manager.orderQuantityOverrides,
                             isLoading = state.manager.isLoading,

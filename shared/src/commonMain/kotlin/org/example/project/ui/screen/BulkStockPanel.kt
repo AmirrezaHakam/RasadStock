@@ -26,6 +26,7 @@ import org.example.project.domain.model.MovementType
 import org.example.project.domain.util.BulkStockRow
 import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.util.toPersianDigits
+import org.example.project.platform.csvExportSuccessMessage
 import org.example.project.platform.exportCsvFile
 import org.example.project.platform.pickTextFile
 import org.example.project.theme.AppThemeTokens
@@ -86,7 +87,7 @@ private fun BulkStockControls(state: BulkStockState, isAdjusting: Boolean, actio
                         try {
                             actions.template().onSuccess { csv ->
                                 if (exportCsvFile("stock-count-template.csv", csv)) {
-                                    feedback = "فایل نمونه شمارش آماده شد."
+                                    feedback = csvExportSuccessMessage
                                 } else {
                                     clipboard.setText(AnnotatedString(csv))
                                     feedback = "فایل نمونه در کلیپ‌بورد کپی شد."

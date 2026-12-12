@@ -66,15 +66,14 @@ import org.example.project.domain.model.Branch
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.MovementType
 import org.example.project.domain.model.ReorderSummaryItem
-import org.example.project.domain.model.ShiftDispatchRecord
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.util.buildOrderCsv
 import org.example.project.domain.util.buildOrderTextSummary
-import org.example.project.domain.util.formatJalaliDateTime
 import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.util.parsePositiveNumber
 import org.example.project.domain.util.stockAdjustmentQuantity
 import org.example.project.domain.util.toPersianDigits
+import org.example.project.platform.csvExportSuccessMessage
 import org.example.project.platform.exportCsvFile
 import org.example.project.theme.AppThemeTokens
 import org.example.project.ui.components.AppIcons
@@ -82,7 +81,6 @@ import org.example.project.ui.components.AppTopBar
 import org.example.project.ui.components.BranchSelector
 import org.example.project.ui.components.InlineFeedbackBanner
 import org.example.project.ui.components.RasadCard
-import org.example.project.ui.components.RasadSegmentedSelector
 import org.example.project.ui.components.StatusBadge
 import org.example.project.ui.state.AdminInventoryActions
 import org.example.project.ui.state.AdminInventoryState
@@ -115,7 +113,6 @@ fun ManagerDashboardScreen(
     activeBranchId: String?,
     isBranchSwitching: Boolean,
     summary: List<ReorderSummaryItem>,
-    dispatches: List<ShiftDispatchRecord>,
     statusFilter: StockStatusFilter,
     orderOverrides: Map<String, String>,
     isLoading: Boolean,
@@ -205,20 +202,7 @@ fun ManagerDashboardScreen(
                         onSubmitAdjustment = onSubmitAdjustment,
                     )
 
-                    1 -> {
-                        var feed by rememberSaveable { mutableStateOf(DispatchFeedMode.CONSOLIDATED) }
-                        RasadSegmentedSelector(
-                            options = DispatchFeedMode.entries,
-                            selected = feed,
-                            label = { it.label },
-                            onSelect = { feed = it },
-                            modifier = Modifier.padding(horizontal = horizontal, vertical = 4.dp),
-                        )
-                        when (feed) {
-                            DispatchFeedMode.CONSOLIDATED -> shiftFeed()
-                            DispatchFeedMode.INDIVIDUAL -> DispatchFeedTab(dispatches, summary, isLoading, horizontal)
-                        }
-                    }
+                    1 -> shiftFeed()
 
                     2 -> OrderTab(
                         summary = summary,
@@ -234,10 +218,10 @@ fun ManagerDashboardScreen(
                         },
                         onExportCsv = {
                             val rows = summaryWithOverrides(summary, orderOverrides)
-                            val ok = exportCsvFile("velenjak-order.csv", buildOrderCsv(rows))
                             scope.launch {
+                                val ok = exportCsvFile("velenjak-order.csv", buildOrderCsv(rows))
                                 snackbarHostState.showSnackbar(
-                                    if (ok) "فایل CSV آماده شد." else "خروجی CSV ناموفق بود.",
+                                    if (ok) csvExportSuccessMessage else "خروجی CSV ناموفق بود.",
                                 )
                             }
                         },
@@ -256,11 +240,6 @@ fun ManagerDashboardScreen(
             }
         }
     }
-}
-
-private enum class DispatchFeedMode(val label: String) {
-    CONSOLIDATED("فهرست تجمیعی شیفت‌ها"),
-    INDIVIDUAL("حواله‌های جداگانه"),
 }
 
 private data class ManagerTab(val label: String, val icon: ImageVector)
@@ -1018,274 +997,6 @@ private fun AdjustmentTypeChip(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
             )
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Tab 2: Dispatch Feed
-// ---------------------------------------------------------------------------------------------
-
-@Composable
-private fun DispatchFeedTab(
-    dispatches: List<ShiftDispatchRecord>,
-    summary: List<ReorderSummaryItem>,
-    isLoading: Boolean,
-    horizontal: Dp,
-) {
-    val unitByItem = remember(summary) { summary.associate { it.itemId to it.baseUnit } }
-    val sorted = remember(dispatches) {
-        dispatches.sortedWith(compareByDescending<ShiftDispatchRecord> { it.submittedAtIso.orEmpty() })
-    }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = horizontal),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = 24.dp),
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "تاریخچه حواله‌های شیفت",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ) {
-                    Text(
-                        text = "${toPersianDigits(sorted.size.toString())} حواله",
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-            }
-        }
-
-        if (isLoading && sorted.isEmpty()) {
-            items(3) {
-                RasadCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(0.6f).height(20.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) {}
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(0.85f).height(14.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) {}
-                    }
-                }
-            }
-        }
-
-        if (sorted.isEmpty() && !isLoading) {
-            item {
-                RasadCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.History,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(28.dp),
-                        )
-                        Text(
-                            text = "هنوز حواله‌ای ثبت نشده است.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
-        items(sorted, key = { it.id }) { dispatch ->
-            DispatchFeedCard(dispatch = dispatch, unitByItem = unitByItem)
-        }
-    }
-}
-
-@Composable
-private fun DispatchFeedCard(
-    dispatch: ShiftDispatchRecord,
-    unitByItem: Map<String, String>,
-) {
-    var expanded by rememberSaveable(dispatch.id) { mutableStateOf(false) }
-    val lineCount = dispatch.lines.size
-
-    RasadCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FlowRow(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                ) {
-                    Text(
-                        text = dispatch.shiftLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
-                if (dispatch.isDelayed) DelayedEntryBadge()
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.History,
-                            contentDescription = null,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Text(
-                            text = formatJalaliDateTime(dispatch.submittedAtIso).ifBlank { "بدون تاریخ" },
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = AppIcons.Person,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp),
-                )
-                Text(
-                    text = dispatch.submittedByName.ifBlank { "ثبت‌کننده نامشخص" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                text = "${toPersianDigits(lineCount.toString())} قلم کالا",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        if (!dispatch.note.isNullOrBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-            ) {
-                Text(
-                    text = "یادداشت: ${dispatch.note}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(4.dp))
-
-        TextButton(
-            onClick = { expanded = !expanded },
-            shape = RoundedCornerShape(8.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-        ) {
-            Text(
-                text = if (expanded) "بستن اقلام" else "نمایش اقلام",
-                style = MaterialTheme.typography.labelMedium,
-            )
-            Spacer(Modifier.width(4.dp))
-            Icon(
-                imageVector = if (expanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-
-        if (expanded) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(Modifier.height(4.dp))
-            dispatch.lines.forEachIndexed { index, line ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = line.itemName.ifBlank { line.itemId },
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (!line.note.isNullOrBlank()) {
-                            Text(
-                                text = line.note,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "${toPersianDigits(formatQuantity(kotlin.math.abs(line.deltaBase)))} ${unitByItem[line.itemId].orEmpty()}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                    )
-                }
-                if (index < dispatch.lines.lastIndex) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-                }
-            }
         }
     }
 }

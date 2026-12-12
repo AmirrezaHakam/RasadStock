@@ -581,6 +581,29 @@ class SupabaseInventoryRepository(
         }.decodeList()
     }
 
+    override suspend fun shiftItemsInRange(
+        branch: String,
+        fromDateIso: String,
+        toDateIso: String,
+    ): Result<List<ShiftItem>> = runCatching {
+        val rows = client.from("v_shift_consolidated_items").select {
+            filter {
+                eq("branch_id", branch)
+                gte("shift_date", fromDateIso)
+                lte("shift_date", toDateIso)
+            }
+            order("name", Order.ASCENDING)
+        }.decodeList<ShiftItem>()
+        rows.groupBy { it.itemId }.map { (itemId, group) ->
+            ShiftItem(
+                itemId = itemId,
+                name = group.first().name,
+                unit = group.first().unit,
+                quantity = group.sumOf { it.quantity },
+            )
+        }.sortedBy { it.name }
+    }
+
     private companion object {
         const val TABLE_PROFILES = "profiles"
         const val TABLE_BRANCHES = "branches"

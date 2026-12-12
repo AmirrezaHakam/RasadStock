@@ -7,7 +7,9 @@ import org.w3c.dom.url.URL
 import org.w3c.files.Blob
 import org.w3c.files.BlobPropertyBag
 
-actual fun exportCsvFile(fileName: String, csvContent: String): Boolean {
+actual val csvExportSuccessMessage: String = "دانلود فایل CSV آغاز شد."
+
+actual suspend fun exportCsvFile(fileName: String, csvContent: String): Boolean {
     return runCatching {
         val bytes = encodeUtf8Bytes(csvContent)
         val parts = arrayOf<Any?>(Uint8Array(bytes.toTypedArray()))

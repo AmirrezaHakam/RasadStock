@@ -3,7 +3,7 @@
 import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.StockStatus
 
-private const val UTF8_BOM = "\uFEFF"
+internal const val UTF8_BOM = "\uFEFF"
 
 private val CSV_HEADER = listOf(
     "نام کالا",

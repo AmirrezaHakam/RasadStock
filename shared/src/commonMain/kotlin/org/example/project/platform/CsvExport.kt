@@ -1,3 +1,5 @@
 package org.example.project.platform
 
-expect fun exportCsvFile(fileName: String, csvContent: String): Boolean
+expect val csvExportSuccessMessage: String
+
+expect suspend fun exportCsvFile(fileName: String, csvContent: String): Boolean

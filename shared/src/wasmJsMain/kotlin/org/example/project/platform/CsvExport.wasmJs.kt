@@ -19,8 +19,10 @@ private fun bytesToJsArray(bytes: ByteArray): JsArray<JsAny?> {
     return array
 }
 
+actual val csvExportSuccessMessage: String = "دانلود فایل CSV آغاز شد."
+
 @OptIn(ExperimentalWasmJsInterop::class)
-actual fun exportCsvFile(fileName: String, csvContent: String): Boolean {
+actual suspend fun exportCsvFile(fileName: String, csvContent: String): Boolean {
     return runCatching {
         val bytes = encodeUtf8Bytes(csvContent)
         val blob = Blob(bytesToJsArray(bytes), BlobPropertyBag(type = "text/csv;charset=utf-8"))

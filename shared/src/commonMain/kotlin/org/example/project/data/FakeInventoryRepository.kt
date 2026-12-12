@@ -96,6 +96,19 @@ class FakeInventoryRepository(
         summedItems(dispatches.filter { it.branchId == list.branchId && it.date() == list.date && it.slot() == list.slot })
     }
 
+    override suspend fun shiftItemsInRange(
+        branch: String,
+        fromDateIso: String,
+        toDateIso: String,
+    ): Result<List<ShiftItem>> = runCatching {
+        require(branch == requireBranchId())
+        summedItems(
+            dispatches.filter {
+                it.branchId == branch && it.date() in fromDateIso..toDateIso
+            },
+        )
+    }
+
     private val movements = mutableListOf<StockMovementRecord>()
     private val dispatches = mutableListOf<ShiftDispatchRecord>()
     private var currentUser: UserProfile? = initialUser

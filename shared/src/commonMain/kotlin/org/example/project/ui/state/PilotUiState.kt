@@ -7,7 +7,6 @@ import org.example.project.domain.model.CatalogImportPreview
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ReorderSummaryItem
-import org.example.project.domain.model.ShiftDispatchRecord
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.model.UserProfile
@@ -47,7 +46,6 @@ data class SupervisorDraftState(
 
 data class ManagerDashboardState(
     val reorderSummary: List<ReorderSummaryItem> = emptyList(),
-    val recentDispatches: List<ShiftDispatchRecord> = emptyList(),
     val statusFilter: StockStatusFilter = StockStatusFilter.ALL,
     val orderQuantityOverrides: Map<String, String> = emptyMap(),
     val isLoading: Boolean = false,
