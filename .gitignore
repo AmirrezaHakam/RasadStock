@@ -18,3 +18,5 @@ captures
 **/xcshareddata/WorkspaceSettings.xcsettings
 node_modules/
 .env.local
+.design-ref/
+.claude/settings.local.json
