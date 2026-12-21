@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -23,16 +24,29 @@ fun vazirmatnFamily(): FontFamily = FontFamily(
     Font(Res.font.vazirmatn_bold, FontWeight.Bold),
 )
 
+/** Runtime light/dark mode state, owned by the root [org.example.project.App] composable. */
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
+
+/** Event hook exposed by the root [org.example.project.App] so any bar can request a theme flip. */
+val LocalToggleDarkTheme = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 @Composable
-fun AppTheme(content: @Composable () -> Unit) {
+fun AppTheme(
+    darkTheme: Boolean = false,
+    onToggleDarkTheme: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     val vazirmatn = vazirmatnFamily()
 
     CompositionLocalProvider(
         LocalLayoutDirection provides LayoutDirection.Rtl,
-        LocalAppStatusColors provides DefaultAppStatusColors,
+        LocalAppStatusColors provides if (darkTheme) AppDarkStatusColors else AppLightStatusColors,
+        LocalAppSurfaceColors provides if (darkTheme) AppDarkSurfaceColors else AppLightSurfaceColors,
+        LocalIsDarkTheme provides darkTheme,
+        LocalToggleDarkTheme provides onToggleDarkTheme,
     ) {
         MaterialTheme(
-            colorScheme = AppLightColorScheme,
+            colorScheme = if (darkTheme) AppDarkColorScheme else AppLightColorScheme,
             typography = vazirmatnTypography(vazirmatn),
             content = content,
         )
@@ -43,8 +57,17 @@ object AppThemeTokens {
     val statusColors: AppStatusColors
         @Composable
         get() = LocalAppStatusColors.current
+
+    val surfaceColors: AppSurfaceColors
+        @Composable
+        get() = LocalAppSurfaceColors.current
 }
 
+/**
+ * Vazirmatn ships only Regular (400), Medium (500) and Bold (700) in `composeResources/font`.
+ * Every role below maps strictly to one of those three weights so no style silently falls back
+ * to a synthesized weight. Numeric roles keep `tnum` for vertically aligned Persian digits.
+ */
 private fun vazirmatnTypography(fontFamily: FontFamily): Typography {
     return Typography(
         displayLarge = TextStyle(
@@ -85,15 +108,15 @@ private fun vazirmatnTypography(fontFamily: FontFamily): Typography {
         headlineSmall = TextStyle(
             fontFamily = fontFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = 19.sp,
+            fontSize = 18.sp,
             lineHeight = 28.sp,
             fontFeatureSettings = "tnum",
         ),
         titleLarge = TextStyle(
             fontFamily = fontFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = 18.sp,
-            lineHeight = 26.sp,
+            fontSize = 16.sp,
+            lineHeight = 24.sp,
             fontFeatureSettings = "tnum",
         ),
         titleMedium = TextStyle(
@@ -141,14 +164,14 @@ private fun vazirmatnTypography(fontFamily: FontFamily): Typography {
         labelMedium = TextStyle(
             fontFamily = fontFamily,
             fontWeight = FontWeight.Medium,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
             fontFeatureSettings = "tnum",
         ),
         labelSmall = TextStyle(
             fontFamily = fontFamily,
             fontWeight = FontWeight.Medium,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             lineHeight = 16.sp,
             fontFeatureSettings = "tnum",
         ),

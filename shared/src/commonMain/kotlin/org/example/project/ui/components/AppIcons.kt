@@ -154,6 +154,22 @@ object AppIcons {
         )
     }
 
+    /** Material Symbols `light_mode` — shown while the dark theme is active. */
+    val Sun: ImageVector by lazy {
+        icon(
+            name = "Sun",
+            pathData = "M12,7C9.24,7 7,9.24 7,12C7,14.76 9.24,17 12,17C14.76,17 17,14.76 17,12C17,9.24 14.76,7 12,7ZM12,15C10.34,15 9,13.66 9,12C9,10.34 10.34,9 12,9C13.66,9 15,10.34 15,12C15,13.66 13.66,15 12,15ZM2,13H4V11H2V13ZM20,13H22V11H20V13ZM11,2V4H13V2H11ZM11,20V22H13V20H11ZM4.93,5.64L3.51,7.05L4.93,8.46L6.34,7.05L4.93,5.64ZM19.07,18.36L17.66,16.95L16.24,18.36L17.66,19.78L19.07,18.36ZM19.07,5.64L17.66,7.05L19.07,8.46L20.49,7.05L19.07,5.64ZM4.93,18.36L3.51,19.78L4.93,21.19L6.34,19.78L4.93,18.36Z",
+        )
+    }
+
+    /** Material Symbols `dark_mode` — shown while the light theme is active. */
+    val Moon: ImageVector by lazy {
+        icon(
+            name = "Moon",
+            pathData = "M12,3C7.03,3 3,7.03 3,12C3,16.97 7.03,21 12,21C16.97,21 21,16.97 21,12C21,11.54 20.96,11.08 20.9,10.64C19.92,12.01 18.32,12.9 16.5,12.9C13.52,12.9 11.1,10.48 11.1,7.5C11.1,5.69 11.99,4.08 13.36,3.1C12.92,3.04 12.46,3 12,3Z",
+        )
+    }
+
     private fun icon(
         name: String,
         pathData: String,

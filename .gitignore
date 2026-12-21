@@ -20,3 +20,4 @@ node_modules/
 .env.local
 .design-ref/
 .claude/settings.local.json
+stitch-work/

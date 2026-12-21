@@ -5,7 +5,15 @@ html, body {
     margin: 0;
     padding: 0;
     overflow: hidden;
+    /* Matches AppLightColorScheme.background (#F4F3EE) so the wasm canvas launch is flash-free. */
     background-color: #F4F3EE;
+}
+
+/* Matches AppDarkColorScheme.background (#161B17) when the OS prefers a dark theme. */
+@media (prefers-color-scheme: dark) {
+    html, body {
+        background-color: #161B17;
+    }
 }
 
 #loading-spinner {
