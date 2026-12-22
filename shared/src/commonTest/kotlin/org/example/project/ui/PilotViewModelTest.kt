@@ -245,4 +245,64 @@ class PilotViewModelTest {
         advanceUntilIdle()
         assertEquals(3, vm.uiState.value.admin.items.size)
     }
+
+    @Test
+    fun enterDemoSupervisorEntersSupervisorWorkspaceWithDemoMode() = runTest {
+        val repo = FakeInventoryRepository.createDemo(UserRole.STAFF)
+        val vm = PilotViewModel(repo, this)
+
+        vm.enterDemoSupervisor()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        val auth = state.auth
+        assertTrue(auth is AuthState.Authenticated)
+        assertEquals(UserRole.STAFF, auth.profile.role)
+        assertTrue(state.isDemoMode)
+        assertTrue(state.catalog.isNotEmpty())
+    }
+
+    @Test
+    fun enterDemoManagerEntersManagerWorkspaceWithDemoMode() = runTest {
+        val repo = FakeInventoryRepository.createDemo(UserRole.MANAGER)
+        val vm = PilotViewModel(repo, this)
+
+        vm.enterDemoManager()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        val auth = state.auth
+        assertTrue(auth is AuthState.Authenticated)
+        assertEquals(UserRole.MANAGER, auth.profile.role)
+        assertTrue(state.isDemoMode)
+        val statuses = state.manager.reorderSummary.map { it.stockStatus }.toSet()
+        assertEquals(setOf(
+            org.example.project.domain.model.StockStatus.CRITICAL,
+            org.example.project.domain.model.StockStatus.LOW,
+            org.example.project.domain.model.StockStatus.HEALTHY,
+        ), statuses)
+        assertTrue(repo.getRecentDispatches().getOrThrow().size >= 10)
+    }
+
+    @Test
+    fun logoutClearsDemoModeAndReturnsToLoginScreen() = runTest {
+        var exitedDemo = false
+        val repo = FakeInventoryRepository.createDemo(UserRole.MANAGER)
+        val vm = PilotViewModel(
+            repository = repo,
+            scope = this,
+            isDemoMode = true,
+            onExitDemoMode = { exitedDemo = true },
+        )
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isDemoMode)
+
+        vm.signOut()
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(AuthState.LoggedOut, state.auth)
+        assertEquals(false, state.isDemoMode)
+        assertTrue(exitedDemo)
+    }
 }

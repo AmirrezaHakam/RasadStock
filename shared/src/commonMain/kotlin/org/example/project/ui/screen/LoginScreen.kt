@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +65,7 @@ fun LoginScreen(
     errorMessage: String?,
     onDemoSupervisor: () -> Unit,
     onManagerSignIn: (email: String, password: String) -> Unit,
+    onDemoManager: (() -> Unit)? = null,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(LoginRoleTab.SUPERVISOR) }
     var email by rememberSaveable { mutableStateOf("") }
@@ -134,8 +136,105 @@ fun LoginScreen(
                             )
                         }
                     }
+
+                    if (onDemoManager != null) {
+                        QuickDemoLoginSection(
+                            enabled = !isLoading,
+                            onDemoSupervisor = onDemoSupervisor,
+                            onDemoManager = onDemoManager,
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QuickDemoLoginSection(
+    enabled: Boolean,
+    onDemoSupervisor: () -> Unit,
+    onDemoManager: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HorizontalDivider(modifier = Modifier.weight(1f), color = surfaces.outline)
+            Text(
+                text = "ورود سریع برای نمایش (نسخه دمو)",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            HorizontalDivider(modifier = Modifier.weight(1f), color = surfaces.outline)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            QuickDemoButton(
+                label = "پنل سرپرست شیفت",
+                icon = AppIcons.InventoryBox,
+                enabled = enabled,
+                onClick = onDemoSupervisor,
+                modifier = Modifier.weight(1f),
+            )
+            QuickDemoButton(
+                label = "پنل مدیر انبار",
+                icon = AppIcons.BarChart,
+                enabled = enabled,
+                onClick = onDemoManager,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickDemoButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 44.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = surfaces.tile,
+        contentColor = colors.onSurface,
+        border = BorderStroke(1.dp, surfaces.outlineStrong),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+            )
         }
     }
 }

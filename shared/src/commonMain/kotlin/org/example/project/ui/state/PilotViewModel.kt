@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.example.project.config.AppBuildConfig
+import org.example.project.data.FakeInventoryRepository
 import org.example.project.data.InventoryRepository
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.CatalogItemDraft
@@ -41,6 +42,9 @@ class PilotViewModel(
     private val repository: InventoryRepository,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val storage: DraftStorage? = null,
+    private val isDemoMode: Boolean = false,
+    private val onEnterDemo: ((UserRole) -> Unit)? = null,
+    private val onExitDemoMode: (() -> Unit)? = null,
 ) {
     private var records: ShiftRecords? = null
     private var requestId: String? = null
@@ -136,7 +140,7 @@ class PilotViewModel(
         _uiState.update { it.copy(errorMessage = "ذخیره یا بازیابی پیش‌نویس روی این دستگاه ممکن نشد.") }
     }
 
-    private val _uiState = MutableStateFlow(PilotUiState(auth = AuthState.Loading))
+    private val _uiState = MutableStateFlow(PilotUiState(auth = AuthState.Loading, isDemoMode = isDemoMode))
     val uiState: StateFlow<PilotUiState> = _uiState.asStateFlow()
 
     init {
@@ -173,8 +177,35 @@ class PilotViewModel(
         _uiState.update { it.copy(errorMessage = null, successMessage = null) }
     }
 
+    fun enterDemoSupervisor() = enterDemoSession(UserRole.STAFF)
+
+    fun enterDemoManager() = enterDemoSession(UserRole.MANAGER)
+
+    private fun enterDemoSession(role: UserRole) {
+        onEnterDemo?.let {
+            it(role)
+            return
+        }
+        val fakeRepo = repository as? FakeInventoryRepository ?: return
+        records = null
+        requestId = null
+        val session = fakeRepo.activateDemoSession(role)
+        _uiState.update {
+            it.copy(
+                auth = AuthState.Authenticated(session),
+                isDemoMode = true,
+                errorMessage = null,
+                successMessage = null,
+                supervisorDraft = SupervisorDraftState(),
+                manager = ManagerDashboardState(),
+                admin = AdminInventoryState(),
+            )
+        }
+        refreshAllFor(session)
+    }
+
     fun signInDemoSupervisor() {
-        signIn(AppBuildConfig.DEMO_SUPERVISOR_EMAIL, AppBuildConfig.DEMO_SUPERVISOR_PASSWORD)
+        enterDemoSupervisor()
     }
 
     fun signIn(email: String, password: String) {
@@ -217,7 +248,8 @@ class PilotViewModel(
             repository.signOut()
             records = null
             requestId = null
-            _uiState.update { PilotUiState(successMessage = "با موفقیت خارج شدید.") }
+            _uiState.update { PilotUiState(successMessage = "با موفقیت خارج شدید.", isDemoMode = false) }
+            onExitDemoMode?.invoke()
         }
     }
 

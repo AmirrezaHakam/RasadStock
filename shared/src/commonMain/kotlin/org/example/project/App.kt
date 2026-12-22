@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import org.example.project.ui.components.RasadLaunchLoader
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -17,10 +18,13 @@ import org.example.project.ui.screen.ShiftWorkspace
 import org.example.project.ui.screen.SupervisorDirectory
 import org.example.project.ui.screen.ConsolidatedFeed
 import androidx.compose.runtime.remember
+import org.example.project.data.FakeInventoryRepository
 import org.example.project.data.InventoryRepository
 import org.example.project.data.SupabaseClientFactory
 import org.example.project.data.SupabaseInventoryRepository
+import org.example.project.domain.model.UserRole
 import org.example.project.theme.AppTheme
+import org.example.project.ui.components.LocalIsDemoMode
 import org.example.project.ui.screen.LoginScreen
 import org.example.project.ui.screen.ManagerDashboardScreen
 import org.example.project.ui.screen.BulkStockActions
@@ -33,7 +37,19 @@ import org.example.project.ui.state.PilotViewModel
 fun App(
     repository: InventoryRepository = remember { SupabaseInventoryRepository(SupabaseClientFactory.create()) },
 ) {
-    val viewModel = remember(repository) { PilotViewModel(repository, storage = platformDraftStorage()) }
+    var demoRole by remember { mutableStateOf<UserRole?>(null) }
+    val activeRepository = remember(repository, demoRole) {
+        demoRole?.let { FakeInventoryRepository.createDemo(it) } ?: repository
+    }
+    val viewModel = remember(activeRepository, demoRole) {
+        PilotViewModel(
+            repository = activeRepository,
+            storage = if (demoRole == null) platformDraftStorage() else null,
+            isDemoMode = demoRole != null,
+            onEnterDemo = { role -> demoRole = role },
+            onExitDemoMode = { demoRole = null },
+        )
+    }
     val state by viewModel.uiState.collectAsState()
 
     val systemDarkTheme = isSystemInDarkTheme()
@@ -43,13 +59,15 @@ fun App(
         darkTheme = darkTheme,
         onToggleDarkTheme = { darkTheme = !darkTheme },
     ) {
+        CompositionLocalProvider(LocalIsDemoMode provides state.isDemoMode) {
         when (val auth = state.auth) {
             AuthState.Loading -> RasadLaunchLoader(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
             AuthState.LoggedOut, AuthState.SigningIn -> {
                 LoginScreen(
                     isLoading = auth == AuthState.SigningIn,
                     errorMessage = state.errorMessage,
-                    onDemoSupervisor = viewModel::signInDemoSupervisor,
+                    onDemoSupervisor = viewModel::enterDemoSupervisor,
+                    onDemoManager = viewModel::enterDemoManager,
                     onManagerSignIn = viewModel::signIn,
                 )
             }
@@ -59,7 +77,7 @@ fun App(
                 when {
                     !session.isAdmin -> {
                         key(session.profile.id, session.activeBranchId) {
-                            ShiftWorkspace(session, repository, viewModel, state.supervisorDraft, state.errorMessage) { shiftHeader ->
+                            ShiftWorkspace(session, activeRepository, viewModel, state.supervisorDraft, state.errorMessage) { shiftHeader ->
                                 SupervisorDispatchScreen(
                                     shiftHeader = shiftHeader,
                                     catalog = viewModel.filteredCatalog(),
@@ -87,7 +105,7 @@ fun App(
 
                     else -> {
                         ManagerDashboardScreen(
-                            loadOutflow = repository::getItemOutflowReport,
+                            loadOutflow = activeRepository::getItemOutflowReport,
                             managerName = session.profile.fullName,
                             branches = session.branches,
                             activeBranchId = session.activeBranchId,
@@ -98,10 +116,10 @@ fun App(
                             isLoading = state.manager.isLoading,
                             isAdjusting = state.manager.isAdjusting,
                             shiftFeed = { session.activeBranchId?.let { branch ->
-                                key(branch) { ConsolidatedFeed(repository, branch, state.manager.isLoading) }
+                                key(branch) { ConsolidatedFeed(activeRepository, branch, state.manager.isLoading) }
                             } },
                             supervisorDirectory = { session.activeBranchId?.let { branch ->
-                                key(branch) { SupervisorDirectory(repository, branch) }
+                                key(branch) { SupervisorDirectory(activeRepository, branch) }
                             } },
                             admin = state.admin,
                             bulkStockActions = BulkStockActions(
@@ -144,6 +162,7 @@ fun App(
                     }
                 }
             }
+        }
         }
     }
 }
