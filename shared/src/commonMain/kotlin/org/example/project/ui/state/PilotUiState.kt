@@ -119,6 +119,7 @@ data class AdminInventoryActions(
 
 data class PilotUiState(
     val auth: AuthState = AuthState.LoggedOut,
+    val isDemoMode: Boolean = false,
     val errorMessage: String? = null,
     val successMessage: String? = null,
     val isBranchSwitching: Boolean = false,

@@ -40,6 +40,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.getValue
@@ -54,6 +56,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -519,6 +522,9 @@ private fun TopBarActionButton(
     }
 }
 
+/** Marks whether the active session runs against isolated in-memory demo data. */
+val LocalIsDemoMode = staticCompositionLocalOf { false }
+
 @Composable
 fun AppTopBar(
     roleLabel: String? = null,
@@ -528,6 +534,7 @@ fun AppTopBar(
     onLogout: () -> Unit,
     isDarkTheme: Boolean = LocalIsDarkTheme.current,
     onToggleDarkMode: (() -> Unit)? = LocalToggleDarkTheme.current,
+    isDemoMode: Boolean = LocalIsDemoMode.current,
 ) {
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
@@ -583,14 +590,37 @@ fun AppTopBar(
                                 color = colors.onSurface,
                                 maxLines = 1,
                             )
-                            if (!roleLabel.isNullOrBlank()) {
-                                Text(
-                                    text = roleLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            if (!roleLabel.isNullOrBlank() || isDemoMode) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (!roleLabel.isNullOrBlank()) {
+                                        Text(
+                                            text = roleLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (isDemoMode) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = statusColors.lowContainer,
+                                            contentColor = statusColors.lowContent,
+                                            border = statusColors.lowBorder?.let { BorderStroke(1.dp, it) },
+                                        ) {
+                                            Text(
+                                                text = "دمو",
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.dp),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

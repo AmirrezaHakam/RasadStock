@@ -1,4 +1,4 @@
-﻿@file:OptIn(kotlin.uuid.ExperimentalUuidApi::class)
+@file:OptIn(kotlin.uuid.ExperimentalUuidApi::class)
 
 package org.example.project.data
 
@@ -31,6 +31,7 @@ class FakeInventoryRepository(
     seedItems: List<CatalogItem> = defaultCatalog(),
     initialUser: UserProfile? = DEFAULT_STAFF,
     private val nowIso: () -> String = { kotlin.time.Clock.System.now().toString() },
+    seedDemoHistory: Boolean = false,
 ) : InventoryRepository {
 
     private val branches = listOf(
@@ -113,6 +114,129 @@ class FakeInventoryRepository(
     private val dispatches = mutableListOf<ShiftDispatchRecord>()
     private var currentUser: UserProfile? = initialUser
     private var activeBranchId: String? = if (initialUser == null) null else DEFAULT_BRANCH_ID
+
+    init {
+        if (seedDemoHistory) populateDemoHistory()
+    }
+
+    /** Activates an in-memory demo session without any email/password credentials. */
+    fun activateDemoSession(role: UserRole): UserSession {
+        val profile = if (role == UserRole.MANAGER) DEFAULT_MANAGER else DEFAULT_STAFF
+        currentUser = profile
+        activeBranchId = DEFAULT_BRANCH_ID
+        return buildSession(profile, DEFAULT_BRANCH_ID)
+    }
+
+    private fun populateDemoHistory() {
+        val now = Instant.parse(nowIso())
+        val staff = DEFAULT_STAFF
+        val byId = items.associateBy { it.id }
+
+        // Seed 10 days of Morning/Night dispatches with intentional gaps (day 2 morning, day 5 night)
+        // so MissingShiftGapBanner and ItemOutflowSheetDialog charts are immediately populated.
+        val schedule = listOf(
+            // daysAgo, slot, supervisor, delayed, qty multipliers
+            Triple(10, ShiftSlot.MORNING, "نسرین یزدان پرست"),
+            Triple(10, ShiftSlot.NIGHT, "صدرا طریقی"),
+            Triple(9, ShiftSlot.MORNING, "علیرضا میرجمالی"),
+            Triple(9, ShiftSlot.NIGHT, "شایان جهانمنش"),
+            Triple(8, ShiftSlot.MORNING, "نسرین یزدان پرست"),
+            Triple(8, ShiftSlot.NIGHT, "صدرا طریقی"),
+            Triple(7, ShiftSlot.MORNING, "علیرضا میرجمالی"),
+            Triple(7, ShiftSlot.NIGHT, "شایان جهانمنش"),
+            Triple(6, ShiftSlot.MORNING, "نسرین یزدان پرست"),
+            Triple(6, ShiftSlot.NIGHT, "صدرا طریقی"),
+            // day 5 night intentionally skipped for MissingShiftGapBanner
+            Triple(5, ShiftSlot.MORNING, "علیرضا میرجمالی"),
+            Triple(4, ShiftSlot.MORNING, "نسرین یزدان پرست"),
+            Triple(4, ShiftSlot.NIGHT, "شایان جهانمنش"),
+            Triple(3, ShiftSlot.MORNING, "صدرا طریقی"),
+            Triple(3, ShiftSlot.NIGHT, "علیرضا میرجمالی"),
+            // day 2 morning intentionally skipped for MissingShiftGapBanner
+            Triple(2, ShiftSlot.NIGHT, "شایان جهانمنش"),
+            Triple(1, ShiftSlot.MORNING, "نسرین یزدان پرست"),
+            Triple(1, ShiftSlot.NIGHT, "صدرا طریقی"),
+        )
+
+        val perShiftOutflow = mapOf(
+            "item-milk" to 1200.0,
+            "item-beans" to 420.0,
+            "item-syrup" to 180.0,
+            "item-cocoa" to 120.0,
+            "item-cup" to 14.0,
+            "item-straw" to 8.0,
+        )
+
+        schedule.forEachIndexed { idx, (daysAgo, slot, supervisor) ->
+            val ts = now - daysAgo.days
+            val localDate = localShiftTime(ts).date.toString()
+            val dispatchId = "demo-dispatch-$idx"
+            val hourOffset = if (slot == ShiftSlot.MORNING) 4 else 1
+            val submittedAt = (ts - hourOffset.days / 24).toString()
+            val factor = if (slot == ShiftSlot.MORNING) 1.2 else 0.85
+            val lines = perShiftOutflow.entries.mapNotNull { (itemId, baseQty) ->
+                val item = byId[itemId] ?: return@mapNotNull null
+                val qty = (baseQty * factor).toLong().toDouble()
+                StockMovementRecord(
+                    id = "demo-mov-$idx-$itemId",
+                    itemId = item.id,
+                    itemName = item.name,
+                    dispatchId = dispatchId,
+                    deltaBase = -qty,
+                    movementType = MovementType.WITHDRAWAL,
+                    reportedBy = staff.id,
+                    note = "${qty.toLong()} ${item.baseUnit}",
+                    createdAtIso = submittedAt,
+                    branchId = DEFAULT_BRANCH_ID,
+                )
+            }
+            movements += lines
+            val isDelayed = daysAgo == 3 && slot == ShiftSlot.NIGHT
+            dispatches += ShiftDispatchRecord(
+                id = dispatchId,
+                shiftLabel = slot.label,
+                submittedBy = staff.id,
+                submittedByName = supervisor,
+                note = if (isDelayed) "ثبت با تأخیر (نمونه دمو)" else null,
+                submittedAtIso = submittedAt,
+                lines = lines,
+                context = ActiveShiftContext(
+                    branchId = DEFAULT_BRANCH_ID,
+                    supervisorId = directory.firstOrNull { it.fullName == supervisor }?.id,
+                    supervisorName = supervisor,
+                    shiftDateIso = localDate,
+                    shiftSlot = slot,
+                    isDelayed = isDelayed,
+                ),
+                branchId = DEFAULT_BRANCH_ID,
+                isDelayed = isDelayed,
+            )
+        }
+
+        // Opening restock / adjustment movements so items span CRITICAL, LOW, and HEALTHY cleanly.
+        val restocks = mapOf(
+            "item-milk" to 13000.0,   // ~CRITICAL (< 5 days left)
+            "item-beans" to 3800.0,   // ~CRITICAL (< 5 days left)
+            "item-syrup" to 2200.0,   // ~LOW (5–10 days left)
+            "item-cocoa" to 1500.0,   // ~LOW (5–10 days left)
+            "item-cup" to 260.0,      // ~HEALTHY (> 10 days left)
+            "item-straw" to 420.0,    // ~HEALTHY (> 10 days left)
+        )
+        restocks.forEach { (itemId, qty) ->
+            val item = byId[itemId] ?: return@forEach
+            movements += StockMovementRecord(
+                id = "demo-restock-$itemId",
+                itemId = item.id,
+                itemName = item.name,
+                deltaBase = qty,
+                movementType = MovementType.RESTOCK,
+                reportedBy = DEFAULT_MANAGER.id,
+                note = "موجودی افتتاحیه دمو",
+                createdAtIso = (now - 11.days).toString(),
+                branchId = DEFAULT_BRANCH_ID,
+            )
+        }
+    }
 
     override suspend fun signIn(email: String, password: String): Result<UserSession> = runCatching {
         require(email.isNotBlank()) { "Email must not be blank" }
@@ -534,6 +658,51 @@ class FakeInventoryRepository(
             fullName = "مدیر انبار",
             role = UserRole.MANAGER,
             branchId = DEFAULT_BRANCH_ID,
+        )
+
+        fun createDemo(role: UserRole): FakeInventoryRepository = FakeInventoryRepository(
+            seedItems = demoCatalog(),
+            initialUser = if (role == UserRole.MANAGER) DEFAULT_MANAGER else DEFAULT_STAFF,
+            seedDemoHistory = true,
+        )
+
+        fun demoCatalog(branchId: String = DEFAULT_BRANCH_ID): List<CatalogItem> = defaultCatalog(branchId) + listOf(
+            CatalogItem(
+                id = "item-syrup",
+                name = "شربت کارامل",
+                category = "مواد اولیه",
+                baseUnit = "میلی‌لیتر",
+                safetyStockBase = 1000.0,
+                sku = "SYR-001",
+                branchId = branchId,
+                presets = listOf(
+                    UnitPreset("p-syrup-1", "item-syrup", "۱ بطری (۷۵۰ میل)", 750.0, 1),
+                ),
+            ),
+            CatalogItem(
+                id = "item-cocoa",
+                name = "پودر کاکائو",
+                category = "مواد اولیه",
+                baseUnit = "گرم",
+                safetyStockBase = 800.0,
+                sku = "COC-001",
+                branchId = branchId,
+                presets = listOf(
+                    UnitPreset("p-cocoa-1", "item-cocoa", "۱ بسته (۵۰۰ گرم)", 500.0, 1),
+                ),
+            ),
+            CatalogItem(
+                id = "item-straw",
+                name = "نی بامبو",
+                category = "بسته‌بندی",
+                baseUnit = "عدد",
+                safetyStockBase = 120.0,
+                sku = "STR-001",
+                branchId = branchId,
+                presets = listOf(
+                    UnitPreset("p-straw-1", "item-straw", "۱ بسته (۱۰۰ عدد)", 100.0, 1),
+                ),
+            ),
         )
 
         fun defaultCatalog(branchId: String = DEFAULT_BRANCH_ID): List<CatalogItem> = listOf(

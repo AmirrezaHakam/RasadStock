@@ -378,7 +378,7 @@ internal fun ShiftWorkspace(
                             }
                         }
                     }
-                    val canChange = !draft.isSubmitting && !draft.isPending && !draft.restored
+                    val canChange = !draft.isSubmitting && !draft.restored
                     Surface(
                         onClick = { changing = true },
                         enabled = canChange,
