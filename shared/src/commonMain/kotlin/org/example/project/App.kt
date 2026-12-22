@@ -2,6 +2,7 @@ package org.example.project
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import org.example.project.ui.components.RasadLaunchLoader
@@ -9,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.example.project.platform.platformDraftStorage
 import org.example.project.ui.screen.ShiftWorkspace
 import org.example.project.ui.screen.SupervisorDirectory
@@ -33,7 +36,13 @@ fun App(
     val viewModel = remember(repository) { PilotViewModel(repository, storage = platformDraftStorage()) }
     val state by viewModel.uiState.collectAsState()
 
-    AppTheme {
+    val systemDarkTheme = isSystemInDarkTheme()
+    var darkTheme by remember { mutableStateOf(systemDarkTheme) }
+
+    AppTheme(
+        darkTheme = darkTheme,
+        onToggleDarkTheme = { darkTheme = !darkTheme },
+    ) {
         when (val auth = state.auth) {
             AuthState.Loading -> RasadLaunchLoader(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
             AuthState.LoggedOut, AuthState.SigningIn -> {

@@ -1,7 +1,6 @@
 package org.example.project.ui.screen
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,13 +15,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,12 +31,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,17 +45,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.util.parsePositiveNumber
 import org.example.project.domain.util.toPersianDigits
 import org.example.project.platform.pickTextFile
+import org.example.project.theme.AppThemeTokens
 import org.example.project.ui.components.AppIcons
 import org.example.project.ui.components.InlineFeedbackBanner
 import org.example.project.ui.components.RasadCard
@@ -86,36 +90,67 @@ internal fun AdminInventoryTab(
         item { supervisorDirectory() }
         bulkStockSection(admin.bulkStock, isAdjusting, bulkStockActions)
         item {
+            val colors = MaterialTheme.colorScheme
+            val surfaces = AppThemeTokens.surfaceColors
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "مدیریت کالاهای شعبه",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = surfaces.tile,
+                            contentColor = colors.onSurfaceVariant,
+                        ) {
+                            Text(
+                                text = "${toPersianDigits(admin.items.size.toString())} کالا",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                     Text(
-                        text = "مدیریت کالاهای شعبه",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "${toPersianDigits(admin.items.size.toString())} کالا در فهرست این شعبه",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "فهرست کالاهای ثبت‌شده در این شعبه",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                Button(
+                OutlinedButton(
                     onClick = actions.onCreateItem,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, surfaces.outline),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = surfaces.cardPure,
+                        contentColor = colors.onSurface,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 44.dp),
                 ) {
                     Icon(
                         imageVector = AppIcons.Add,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text("کالای جدید", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.width(4.dp))
+                    Text("کالای جدید", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
             }
         }
@@ -191,13 +226,11 @@ internal fun AdminInventoryTab(
                 )
             }
         } else {
-            item {
-                AdminItemsTable(
-                    items = admin.items,
-                    togglingItemId = admin.togglingItemId,
-                    actions = actions,
-                )
-            }
+            adminItemsTable(
+                items = admin.items,
+                togglingItemId = admin.togglingItemId,
+                actions = actions,
+            )
         }
     }
 
@@ -220,28 +253,53 @@ private fun ImportPanel(
     var expanded by rememberSaveable { mutableStateOf(admin.importText.isNotBlank() || admin.preview != null) }
     val preview = admin.preview
     var showHelp by rememberSaveable { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
 
     RasadCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "ورود گروهی از فایل",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = AppIcons.ReceiptLong,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = colors.onSurfaceVariant,
                 )
-                Text(
-                    text = "قالب CSV یا TSV با ستون‌های sku، name و unit",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "ورود گروهی از فایل",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = "قالب CSV یا TSV با ستون‌های sku، name و unit",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            TextButton(onClick = { expanded = !expanded }, shape = RoundedCornerShape(8.dp)) {
-                Text(if (expanded) "بستن" else "باز کردن")
+            OutlinedButton(
+                onClick = { expanded = !expanded },
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, surfaces.outline),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = surfaces.tile,
+                    contentColor = colors.onSurface,
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.heightIn(min = 44.dp),
+            ) {
+                Text(if (expanded) "بستن" else "باز کردن", style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     imageVector = if (expanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
@@ -252,7 +310,7 @@ private fun ImportPanel(
         }
 
         if (expanded) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 value = admin.importText,
                 onValueChange = actions.onImportTextChange,
@@ -263,14 +321,9 @@ private fun ImportPanel(
                     .heightIn(min = 120.dp, max = 220.dp),
                 minLines = 4,
                 maxLines = 8,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 textStyle = MaterialTheme.typography.bodySmall,
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                ),
+                colors = rasadFieldColors(),
             )
 
             Spacer(Modifier.height(8.dp))
@@ -280,46 +333,68 @@ private fun ImportPanel(
             ) {
                 OutlinedButton(
                     onClick = onPickFile,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, surfaces.outline),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = surfaces.tile,
+                        contentColor = colors.onSurface,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                     enabled = !admin.isParsing && !admin.isCommitting,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp),
                 ) {
                     Icon(
                         imageVector = AppIcons.Download,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(18.dp),
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text("انتخاب فایل", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "انتخاب فایل",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 Button(
                     onClick = actions.onParseImport,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                     enabled = admin.importText.isNotBlank() && !admin.isParsing && !admin.isCommitting,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp),
                 ) {
                     if (admin.isParsing) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
+                            color = colors.onPrimary,
                         )
                     } else {
                         Icon(
                             imageVector = AppIcons.Search,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Text("بررسی فایل", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "بررسی فایل",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 
             TextButton(
                 onClick = { showHelp = !showHelp },
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                 shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.heightIn(min = 44.dp),
             ) {
                 Text(
                     text = if (showHelp) "پنهان کردن راهنما" else "راهنمای ستون‌ها",
@@ -333,7 +408,7 @@ private fun ImportPanel(
 
             if (preview != null) {
                 Spacer(Modifier.height(8.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = surfaces.outline)
                 Spacer(Modifier.height(8.dp))
                 ImportPreviewSummary(preview)
                 if (preview.canCommit) {
@@ -341,14 +416,17 @@ private fun ImportPanel(
                     Button(
                         onClick = actions.onCommitImport,
                         enabled = !admin.isCommitting,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
                     ) {
                         if (admin.isCommitting) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
+                                color = colors.onPrimary,
                             )
                             Spacer(Modifier.width(8.dp))
                         }
@@ -366,7 +444,7 @@ private fun ImportPanel(
                 Text(
                     text = "آخرین ثبت گروهی: ${toPersianDigits(lastCount.toString())} کالا",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = colors.primary,
                 )
             }
         }
@@ -375,14 +453,15 @@ private fun ImportPanel(
 
 @Composable
 private fun ImportHelp() {
+    val surfaces = AppThemeTokens.surfaceColors
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(12.dp),
+        color = surfaces.tile,
+        border = BorderStroke(1.dp, surfaces.outline),
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
@@ -471,24 +550,22 @@ private fun PreviewStat(label: String, count: Int, color: Color) {
     }
 }
 
-@Composable
-private fun AdminItemsTable(
+private fun LazyListScope.adminItemsTable(
     items: List<CatalogItem>,
     togglingItemId: String?,
     actions: AdminInventoryActions,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+    item(key = "admin-table-header") {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 TableHeaderCell("کالا", 2.2f)
                 TableHeaderCell("کد", 1.2f)
@@ -497,17 +574,24 @@ private fun AdminItemsTable(
                 TableHeaderCell("وضعیت", 0.9f)
                 TableHeaderCell("عملیات", 1.7f)
             }
-            items.forEachIndexed { index, item ->
-                AdminItemRow(
-                    item = item,
-                    alternate = index % 2 == 1,
-                    isToggling = togglingItemId == item.id,
-                    actions = actions,
-                )
-                if (index < items.lastIndex) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-                }
-            }
+        }
+    }
+    items(items, key = { it.id }) { item ->
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = if (item.isActive) {
+                MaterialTheme.colorScheme.surface
+            } else {
+                AppThemeTokens.surfaceColors.tile
+            },
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            AdminItemRow(
+                item = item,
+                isToggling = togglingItemId == item.id,
+                actions = actions,
+            )
         }
     }
 }
@@ -528,19 +612,13 @@ private fun RowScope.TableHeaderCell(label: String, weight: Float) {
 @Composable
 private fun AdminItemRow(
     item: CatalogItem,
-    alternate: Boolean,
     isToggling: Boolean,
     actions: AdminInventoryActions,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                if (!item.isActive) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                else if (alternate) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
-                else MaterialTheme.colorScheme.surface,
-            )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(2.2f)) {
@@ -591,6 +669,7 @@ private fun AdminItemRow(
                 onClick = { actions.onEditItem(item) },
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 44.dp),
             ) {
                 Icon(
                     imageVector = AppIcons.Tune,
@@ -604,7 +683,15 @@ private fun AdminItemRow(
                 onClick = { actions.onToggleItemActive(item) },
                 enabled = !isToggling,
                 shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = if (item.isActive) {
+                        AppThemeTokens.statusColors.criticalContent
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                ),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 44.dp),
             ) {
                 Text(
                     text = if (item.isActive) "غیرفعال" else "فعال",
@@ -621,67 +708,88 @@ private fun AdminItemCard(
     isToggling: Boolean,
     actions: AdminInventoryActions,
 ) {
-    RasadCard(
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    val status = AppThemeTokens.statusColors
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        containerColor = if (item.isActive) {
-            MaterialTheme.colorScheme.surface
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        },
+        shape = RoundedCornerShape(16.dp),
+        color = if (item.isActive) surfaces.card else surfaces.tile,
+        border = BorderStroke(1.dp, surfaces.outline),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    ActiveBadge(isActive = item.isActive)
+                }
                 Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    text = "${item.sku.orEmpty().ifBlank { "—" }} • ${item.category} • واحد: ${item.baseUnit}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
                 )
                 Text(
-                    text = item.category,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "حداقل موجودی: ${toPersianDigits(formatQuantity(item.safetyStockBase))}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            ActiveBadge(isActive = item.isActive)
-        }
 
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "کد: ${item.sku.orEmpty().ifBlank { "—" }} • واحد: ${item.baseUnit} • حداقل موجودی: ${toPersianDigits(formatQuantity(item.safetyStockBase))}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { actions.onEditItem(item) },
-                shape = RoundedCornerShape(9.dp),
-                modifier = Modifier.weight(1f),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = AppIcons.Tune,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                )
-                Spacer(Modifier.width(5.dp))
-                Text("ویرایش", style = MaterialTheme.typography.labelLarge)
-            }
-            OutlinedButton(
-                onClick = { actions.onToggleItemActive(item) },
-                enabled = !isToggling,
-                shape = RoundedCornerShape(9.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    text = if (item.isActive) "غیرفعال کردن" else "فعال کردن",
-                    style = MaterialTheme.typography.labelLarge,
-                )
+                OutlinedButton(
+                    onClick = { actions.onEditItem(item) },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, surfaces.outline),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = surfaces.tile,
+                        contentColor = colors.onSurface,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp),
+                ) {
+                    Text("ویرایش", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { actions.onToggleItemActive(item) },
+                    enabled = !isToggling,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, surfaces.outline),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = surfaces.cardPure,
+                        contentColor = if (item.isActive) status.criticalContent else colors.primary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp),
+                ) {
+                    Text(
+                        text = if (item.isActive) "غیرفعال کردن" else "فعال کردن",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -689,50 +797,45 @@ private fun AdminItemCard(
 
 @Composable
 private fun ActiveBadge(isActive: Boolean) {
-    val container = if (isActive) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    val content = if (isActive) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val status = AppThemeTokens.statusColors
+    val surfaces = AppThemeTokens.surfaceColors
+    val colors = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = container,
-        contentColor = content,
+        color = if (isActive) status.healthyContainer else surfaces.card,
+        contentColor = if (isActive) status.healthyContent else colors.onSurfaceVariant,
+        border = if (isActive) null else BorderStroke(1.dp, surfaces.outline),
     ) {
         Text(
             text = if (isActive) "فعال" else "غیرفعال",
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
 }
 
 @Composable
 private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInventoryActions) {
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    val status = AppThemeTokens.statusColors
+    HorizontalDivider(color = surfaces.outline)
     Text(
         text = "واحدهای شمارش سریع (پریست)",
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurface,
+        style = MaterialTheme.typography.labelLarge,
+        color = colors.onSurface,
     )
     if (editor.presets.isEmpty()) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shape = RoundedCornerShape(12.dp),
+            color = surfaces.tile,
+            border = BorderStroke(1.dp, surfaces.outline),
         ) {
             Text(
                 text = "هنوز پریستی برای این کالا ثبت نشده است.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             )
         }
@@ -740,79 +843,93 @@ private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInvent
         editor.presets.forEach { preset ->
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shape = RoundedCornerShape(12.dp),
+                color = surfaces.tile,
+                border = BorderStroke(1.dp, surfaces.outline),
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = preset.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurface,
                         )
                         Text(
                             text = toPersianDigits(formatQuantity(preset.multiplierToBase)) + " در واحد پایه",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
                         )
                     }
                     TextButton(
                         onClick = { actions.onDeletePreset(preset.id) },
                         enabled = !editor.isBusy,
                         shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) { Text("حذف") }
+                        colors = ButtonDefaults.textButtonColors(contentColor = status.criticalContent),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) { Text("حذف", style = MaterialTheme.typography.labelSmall) }
                 }
             }
         }
     }
-    OutlinedTextField(
-        value = editor.presetLabel,
-        onValueChange = actions.onPresetLabelChange,
-        label = { Text("نام پریست") },
-        singleLine = true,
-        shape = RoundedCornerShape(10.dp),
-        colors = rasadFieldColors(),
-        enabled = !editor.isBusy,
+    Row(
         modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedTextField(
-        value = editor.presetMultiplier,
-        onValueChange = actions.onPresetMultiplierChange,
-        label = { Text("ضریب تبدیل به واحد پایه") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-        singleLine = true,
-        shape = RoundedCornerShape(10.dp),
-        colors = rasadFieldColors(),
-        enabled = !editor.isBusy,
-        modifier = Modifier.fillMaxWidth(),
-    )
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = editor.presetLabel,
+            onValueChange = actions.onPresetLabelChange,
+            label = { Text("نام پریست") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = rasadFieldColors(),
+            enabled = !editor.isBusy,
+            modifier = Modifier.weight(1f),
+        )
+        val multiplierModifier = Modifier.weight(1f)
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            OutlinedTextField(
+                value = editor.presetMultiplier,
+                onValueChange = actions.onPresetMultiplierChange,
+                label = { Text("ضریب تبدیل") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = rasadFieldColors(),
+                enabled = !editor.isBusy,
+                modifier = multiplierModifier,
+            )
+        }
+    }
     editor.presetError?.let {
-        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        Text(it, style = MaterialTheme.typography.labelSmall, color = colors.error)
     }
     OutlinedButton(
         onClick = actions.onAddPreset,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-        contentPadding = PaddingValues(vertical = 12.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, surfaces.outline),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = surfaces.cardPure,
+            contentColor = colors.onSurface,
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         enabled = !editor.isBusy && editor.presetLabel.isNotBlank() &&
             parsePositiveNumber(editor.presetMultiplier) != null,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp),
     ) {
         if (editor.isChangingPresets) {
             CircularProgressIndicator(
                 modifier = Modifier.size(16.dp),
                 strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.primary,
+                color = colors.primary,
             )
             Spacer(Modifier.width(8.dp))
         } else {
@@ -823,7 +940,7 @@ private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInvent
             )
             Spacer(Modifier.width(6.dp))
         }
-        Text("افزودن پریست", style = MaterialTheme.typography.labelLarge)
+        Text("افزودن پریست", style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -832,51 +949,124 @@ private fun CatalogEditorDialog(
     editor: CatalogEditorState,
     actions: AdminInventoryActions,
 ) {
-    AlertDialog(
-        onDismissRequest = { if (!editor.isBusy) actions.onCancelEditor() },
-        shape = RoundedCornerShape(18.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Text(
-                text = if (editor.isEditing) "ویرایش کالا" else "کالای جدید",
-                style = MaterialTheme.typography.titleMedium,
-            )
-        },
-        text = {
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    val status = AppThemeTokens.statusColors
+    val missingRequired = editor.sku.isBlank() || editor.nameFa.isBlank() || editor.unit.isBlank()
+
+    Dialog(onDismissRequest = { if (!editor.isBusy) actions.onCancelEditor() }) {
+        Surface(
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = surfaces.card,
+            border = BorderStroke(1.dp, surfaces.outline),
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OutlinedTextField(
-                    value = editor.sku,
-                    onValueChange = actions.onSkuChange,
-                    label = { Text("کد کالا (SKU)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = rasadFieldColors(),
-                    enabled = !editor.isBusy,
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = editor.nameFa,
-                    onValueChange = actions.onNameChange,
-                    label = { Text("نام کالا") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = rasadFieldColors(),
-                    enabled = !editor.isBusy,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = if (editor.isEditing) "ویرایش کالا" else "کالای جدید",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = colors.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Surface(
+                        onClick = { if (!editor.isBusy) actions.onCancelEditor() },
+                        enabled = !editor.isBusy,
+                        modifier = Modifier.size(44.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Transparent,
+                        contentColor = colors.onSurfaceVariant,
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.Close,
+                                contentDescription = "بستن پنجره",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+
+                if (missingRequired) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = status.criticalContainer,
+                        contentColor = status.criticalContent,
+                        border = BorderStroke(1.dp, status.criticalBorder ?: surfaces.outline),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Warning,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "کد، نام و واحد کالا الزامی است.",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val skuModifier = Modifier.weight(1f)
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = editor.sku,
+                            onValueChange = actions.onSkuChange,
+                            label = { Text("کد کالا (SKU)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = rasadFieldColors(),
+                            enabled = !editor.isBusy,
+                            modifier = skuModifier,
+                        )
+                    }
+                    OutlinedTextField(
+                        value = editor.nameFa,
+                        onValueChange = actions.onNameChange,
+                        label = { Text("نام کالا") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = rasadFieldColors(),
+                        enabled = !editor.isBusy,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     OutlinedTextField(
                         value = editor.unit,
                         onValueChange = actions.onUnitChange,
                         label = { Text("واحد") },
                         singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         colors = rasadFieldColors(),
                         enabled = !editor.isBusy,
                         modifier = Modifier.weight(1f),
@@ -886,72 +1076,109 @@ private fun CatalogEditorDialog(
                         onValueChange = actions.onCategoryChange,
                         label = { Text("دسته‌بندی") },
                         singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         colors = rasadFieldColors(),
                         enabled = !editor.isBusy,
                         modifier = Modifier.weight(1f),
                     )
                 }
-                OutlinedTextField(
-                    value = editor.minStock,
-                    onValueChange = actions.onMinStockChange,
-                    label = { Text("حداقل موجودی") },
-                    suffix = {
-                        Text(
-                            text = editor.unit,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = rasadFieldColors(),
-                    enabled = !editor.isBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "کالا فعال باشد",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Switch(
-                        checked = editor.isActive,
-                        onCheckedChange = actions.onActiveChange,
-                        enabled = !editor.isBusy,
-                    )
+                    val minStockModifier = Modifier.weight(1f)
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = editor.minStock,
+                            onValueChange = actions.onMinStockChange,
+                            label = { Text("حداقل موجودی") },
+                            suffix = {
+                                Text(
+                                    text = editor.unit,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = rasadFieldColors(),
+                            enabled = !editor.isBusy,
+                            modifier = minStockModifier,
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = surfaces.tile,
+                        border = BorderStroke(1.dp, surfaces.outline),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "کالا فعال باشد",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Switch(
+                                checked = editor.isActive,
+                                onCheckedChange = actions.onActiveChange,
+                                enabled = !editor.isBusy,
+                            )
+                        }
+                    }
                 }
                 if (editor.isEditing) CatalogPresetEditor(editor, actions)
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = actions.onSaveItem,
-                enabled = !editor.isBusy,
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                if (editor.isSaving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                    Spacer(Modifier.width(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = actions.onCancelEditor,
+                        enabled = !editor.isBusy,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, surfaces.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = surfaces.tile,
+                            contentColor = colors.onSurface,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text("انصراف", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Button(
+                        onClick = actions.onSaveItem,
+                        enabled = !editor.isBusy,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                    ) {
+                        if (editor.isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.onPrimary,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text("ذخیره", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
-                Text("ذخیره")
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = actions.onCancelEditor,
-                enabled = !editor.isBusy,
-            ) {
-                Text("انصراف")
-            }
-        },
-    )
+        }
+    }
 }

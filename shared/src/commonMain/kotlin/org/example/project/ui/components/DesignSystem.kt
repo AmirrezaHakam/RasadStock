@@ -1,9 +1,10 @@
 package org.example.project.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -18,7 +19,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,29 +30,30 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,50 +61,221 @@ import org.example.project.domain.model.Branch
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.util.toPersianLabel
 import org.example.project.theme.AppThemeTokens
+import org.example.project.theme.LocalIsDarkTheme
+import org.example.project.theme.LocalToggleDarkTheme
 
 @Composable
 fun RasadLaunchLoader(modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    val statusColors = AppThemeTokens.statusColors
     val transition = rememberInfiniteTransition(label = "Warehouse doors")
     val open by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = keyframes {
+                durationMillis = 3200
+                0f at 0
+                0f at 480
+                1f at 1440
+                1f at 2080
+                0f at 3040
+                0f at 3200
+            },
+            repeatMode = RepeatMode.Restart,
+        ),
         label = "Door opening",
     )
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Canvas(Modifier.size(88.dp).clip(RoundedCornerShape(20.dp)).background(colors.primaryContainer)) {
-            scale(size.width / 88f, pivot = Offset.Zero) {
-                val warehouse = Path().apply {
-                    moveTo(12f, 35f)
-                    lineTo(44f, 16f)
-                    lineTo(76f, 35f)
-                    lineTo(76f, 69f)
-                    lineTo(12f, 69f)
-                    close()
+    val sweep by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "Progress sweep",
+    )
+    val splashCanvas = colors.inverseSurface
+    val splashContent = colors.inverseOnSurface
+    val splashAccent = colors.inversePrimary
+    val markContainer = surfaces.cardPure
+
+    Box(modifier.fillMaxSize().background(splashCanvas)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Spacer(Modifier.height(48.dp))
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = markContainer,
+                ) {
+                    Canvas(
+                        Modifier
+                            .size(92.dp)
+                            .padding(18.dp),
+                    ) {
+                        scale(size.width / 52f, pivot = Offset.Zero) {
+                            val roof = Path().apply {
+                                moveTo(6f, 22f)
+                                lineTo(26f, 9f)
+                                lineTo(46f, 22f)
+                            }
+                            val walls = Path().apply {
+                                moveTo(11f, 20f)
+                                lineTo(11f, 42f)
+                                lineTo(41f, 42f)
+                                lineTo(41f, 20f)
+                            }
+                            drawPath(
+                                roof,
+                                colors.primary,
+                                style = Stroke(2.75f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+                            drawPath(
+                                walls,
+                                colors.onSurface,
+                                style = Stroke(2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+
+                            clipRect(16f, 24f, 36f, 42f) {
+                                drawRect(
+                                    colors.onSurface.copy(alpha = 0.16f),
+                                    Offset(16f, 24f),
+                                    Size(20f, 18f),
+                                )
+                                val crateAlpha = 0.25f + 0.75f * open
+                                val crateCorner = CornerRadius(1f, 1f)
+                                drawRoundRect(
+                                    statusColors.lowContent.copy(alpha = crateAlpha),
+                                    Offset(20f, 34f),
+                                    Size(5.5f, 6f),
+                                    crateCorner,
+                                )
+                                drawRoundRect(
+                                    colors.primary.copy(alpha = crateAlpha),
+                                    Offset(26.5f, 34f),
+                                    Size(5.5f, 6f),
+                                    crateCorner,
+                                )
+                                drawRoundRect(
+                                    colors.secondary.copy(alpha = crateAlpha),
+                                    Offset(23.2f, 27.5f),
+                                    Size(5.5f, 5.5f),
+                                    crateCorner,
+                                )
+
+                                val travel = 6.5f * open
+                                val doorCorner = CornerRadius(1.2f, 1.2f)
+                                val doorSize = Size(9f, 17.5f)
+                                val leftDoor = Offset(16.5f - travel, 24.5f)
+                                val rightDoor = Offset(26.5f + travel, 24.5f)
+                                val doorStroke = Stroke(2f, join = StrokeJoin.Round)
+                                drawRoundRect(markContainer, leftDoor, doorSize, doorCorner)
+                                drawRoundRect(colors.primary, leftDoor, doorSize, doorCorner, style = doorStroke)
+                                drawRoundRect(markContainer, rightDoor, doorSize, doorCorner)
+                                drawRoundRect(colors.primary, rightDoor, doorSize, doorCorner, style = doorStroke)
+                                drawLine(
+                                    colors.primary,
+                                    Offset(23.5f - travel, 32f),
+                                    Offset(23.5f - travel, 35f),
+                                    strokeWidth = 1.8f,
+                                    cap = StrokeCap.Round,
+                                )
+                                drawLine(
+                                    colors.primary,
+                                    Offset(28.5f + travel, 32f),
+                                    Offset(28.5f + travel, 35f),
+                                    strokeWidth = 1.8f,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                        }
+                    }
                 }
-                drawPath(warehouse, colors.inverseSurface)
-                drawRect(colors.primaryContainer, Offset(22f, 37f), Size(44f, 32f))
-                drawRect(colors.primary, Offset(30f, 56f), Size(13f, 11f))
-                drawRect(colors.primary, Offset(45f, 56f), Size(13f, 11f))
-                drawRect(colors.primary, Offset(37f, 43f), Size(13f, 11f))
-                clipRect(22f, 37f, 66f, 69f) {
-                    val travel = 21f * open
-                    drawRect(colors.primary, Offset(22f - travel, 37f), Size(22f, 32f))
-                    drawRect(colors.inverseSurface, Offset(44f + travel, 37f), Size(22f, 32f))
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "رصد انبار",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = splashContent,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = "مدیریت هوشمند موجودی شعب",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = splashAccent,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
+
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 220.dp)
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Canvas(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(6.dp),
+                ) {
+                    val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(
+                        splashContent.copy(alpha = 0.2f),
+                        cornerRadius = radius,
+                    )
+                    val sweepWidth = size.width * 0.5f
+                    val sweepX = (size.width + sweepWidth) * (1f - sweep) - sweepWidth
+                    clipRect(0f, 0f, size.width, size.height) {
+                        drawRoundRect(
+                            markContainer,
+                            topLeft = Offset(sweepX, 0f),
+                            size = Size(sweepWidth, size.height),
+                            cornerRadius = radius,
+                        )
+                    }
+                }
+                Text(
+                    text = "در حال آماده‌سازی · نسخه ۱.۴.۰",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = splashAccent,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
-        Text("رصد انبار", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.headlineSmall,
-            color = colors.onBackground)
-        Text("در حال بارگذاری...", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
 }
 
-private val CardShape = RoundedCornerShape(14.dp)
+/** DESIGN.md shapes: `lg` (16dp) for cards, `md` (12dp) for inputs/tiles, `DEFAULT` (8dp) for nested segments. */
+private val CardShape = RoundedCornerShape(16.dp)
+private val FieldShape = RoundedCornerShape(12.dp)
+private val SegmentShape = RoundedCornerShape(8.dp)
+
+/**
+ * DESIGN.md surface ladders: Light interactive tiles/inputs use `outline` (`#DAD7CD`),
+ * while Dark raises them to `outline-strong` (`#435246`).
+ */
+@Composable
+private fun controlBorderColor(): Color {
+    val surfaces = AppThemeTokens.surfaceColors
+    return if (LocalIsDarkTheme.current) surfaces.outlineStrong else surfaces.outline
+}
 
 @Composable
 internal fun <T> RasadSegmentedSelector(
@@ -112,12 +287,12 @@ internal fun <T> RasadSegmentedSelector(
     enabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
-    val rail = colors.surfaceVariant.copy(alpha = 0.6f)
+    val surfaces = AppThemeTokens.surfaceColors
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = rail,
-        border = BorderStroke(1.dp, colors.outlineVariant),
+        shape = FieldShape,
+        color = surfaces.tile,
+        border = BorderStroke(1.dp, controlBorderColor()),
     ) {
         Row(
             Modifier.selectableGroup().padding(4.dp),
@@ -131,16 +306,17 @@ internal fun <T> RasadSegmentedSelector(
                     onClick = { onSelect(option) },
                     enabled = enabled,
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(9.dp),
+                    shape = SegmentShape,
                     color = if (active) colors.primary else Color.Transparent,
                     contentColor = if (active) colors.onPrimary else colors.onSurfaceVariant,
                 ) {
-                    Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.heightIn(min = 44.dp).padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
                             label(option),
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                             textAlign = TextAlign.Center,
                         )
                     }
@@ -151,18 +327,30 @@ internal fun <T> RasadSegmentedSelector(
 }
 
 @Composable
-internal fun rasadFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = MaterialTheme.colorScheme.surface,
-    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-    focusedBorderColor = MaterialTheme.colorScheme.primary,
-    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-)
+internal fun rasadFieldColors(): TextFieldColors {
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    val borderColor = controlBorderColor()
+    return OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = surfaces.input,
+        unfocusedContainerColor = surfaces.input,
+        focusedBorderColor = colors.primary,
+        unfocusedBorderColor = borderColor,
+        focusedTextColor = colors.onSurface,
+        unfocusedTextColor = colors.onSurface,
+        focusedPlaceholderColor = colors.onSurfaceVariant,
+        unfocusedPlaceholderColor = colors.onSurfaceVariant,
+        focusedLabelColor = colors.onSurfaceVariant,
+        unfocusedLabelColor = colors.onSurfaceVariant,
+        cursorColor = colors.primary,
+    )
+}
 
 @Composable
 fun RasadCard(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+    containerColor: Color = AppThemeTokens.surfaceColors.card,
+    borderColor: Color = AppThemeTokens.surfaceColors.outline,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -185,8 +373,8 @@ fun RasadClickableCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+    containerColor: Color = AppThemeTokens.surfaceColors.card,
+    borderColor: Color = AppThemeTokens.surfaceColors.outline,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -212,35 +400,36 @@ fun StatusBadge(
     modifier: Modifier = Modifier,
 ) {
     val statusColors = AppThemeTokens.statusColors
-    val (container, content) = when (status) {
-        StockStatus.CRITICAL -> statusColors.criticalContainer to statusColors.criticalContent
-        StockStatus.LOW -> statusColors.lowContainer to statusColors.lowContent
-        StockStatus.HEALTHY -> statusColors.healthyContainer to statusColors.healthyContent
+    val (container, content, borderColor) = when (status) {
+        StockStatus.CRITICAL -> Triple(
+            statusColors.criticalContainer,
+            statusColors.criticalContent,
+            statusColors.criticalBorder,
+        )
+        StockStatus.LOW -> Triple(
+            statusColors.lowContainer,
+            statusColors.lowContent,
+            statusColors.lowBorder,
+        )
+        StockStatus.HEALTHY -> Triple(
+            statusColors.healthyContainer,
+            statusColors.healthyContent,
+            statusColors.healthyBorder,
+        )
     }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
         color = container,
         contentColor = content,
+        border = borderColor?.let { BorderStroke(1.dp, it) },
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(content),
-            )
-            Text(
-                text = status.toPersianLabel(),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
-        }
+        Text(
+            text = status.toPersianLabel(),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+        )
     }
 }
 
@@ -253,6 +442,8 @@ fun BranchSelector(
     modifier: Modifier = Modifier,
 ) {
     if (branches.size <= 1) return
+    val colors = MaterialTheme.colorScheme
+    val branchBorder = controlBorderColor()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -263,7 +454,7 @@ fun BranchSelector(
         Text(
             text = "شعبه:",
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors.onSurfaceVariant,
         )
         branches.forEach { branch ->
             val selected = branch.id == activeBranchId
@@ -271,20 +462,20 @@ fun BranchSelector(
                 onClick = { onSelect(branch.id) },
                 enabled = !isSwitching,
                 shape = RoundedCornerShape(999.dp),
-                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                contentColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selected) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
-                ),
+                color = if (selected) colors.primary else colors.surfaceVariant,
+                contentColor = if (selected) colors.onPrimary else colors.onSurface,
+                border = if (selected) null else BorderStroke(1.dp, branchBorder),
             ) {
-                Text(
-                    text = branch.name,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
+                Box(
+                    modifier = Modifier.heightIn(min = 44.dp).padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = branch.name,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
             }
         }
         if (isSwitching) {
@@ -292,7 +483,37 @@ fun BranchSelector(
             androidx.compose.material3.CircularProgressIndicator(
                 modifier = Modifier.size(16.dp),
                 strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.primary,
+                color = colors.primary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopBarActionButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.size(44.dp),
+        shape = SegmentShape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -305,144 +526,131 @@ fun AppTopBar(
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit,
     onLogout: () -> Unit,
+    isDarkTheme: Boolean = LocalIsDarkTheme.current,
+    onToggleDarkMode: (() -> Unit)? = LocalToggleDarkTheme.current,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    val statusColors = AppThemeTokens.statusColors
+    val actionContainer = if (isDarkTheme) surfaces.tile.copy(alpha = 0.7f) else surfaces.input
+
     Surface(
-        color = MaterialTheme.colorScheme.inverseSurface,
-        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        color = colors.surface,
+        contentColor = colors.onSurface,
         shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center,
-        ) {
-            val isCompact = maxWidth < 640.dp
-            Row(
-                modifier = Modifier
-                    .widthIn(max = 1280.dp)
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = if (isCompact) 12.dp else 24.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        Column(Modifier.fillMaxWidth()) {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
             ) {
+                val isCompact = maxWidth < 640.dp
                 Row(
+                    modifier = Modifier
+                        .widthIn(max = 1280.dp)
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = if (isCompact) 16.dp else 24.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f, fill = false),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.14f),
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f, fill = false),
                     ) {
-                        Box(
-                            modifier = Modifier.size(36.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Warehouse,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                    Text(
-                        text = "رصد انبار",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.inverseOnSurface,
-                        maxLines = 1,
-                    )
-                    if (!roleLabel.isNullOrBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.16f),
-                            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                            shape = SegmentShape,
+                            color = colors.primary,
+                            contentColor = colors.onPrimary,
                         ) {
-                            Text(
-                                text = roleLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
+                            Box(
+                                modifier = Modifier.size(36.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Warehouse,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (!isCompact && userName.isNotBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Person,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.8f),
-                                modifier = Modifier.size(16.dp),
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = userName,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.92f),
+                                text = "رصد انبار",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = colors.onSurface,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
+                            if (!roleLabel.isNullOrBlank()) {
+                                Text(
+                                    text = roleLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
 
-                    IconButton(
-                        onClick = onRefresh,
-                        enabled = !isRefreshing,
-                        colors = IconButtonDefaults.iconButtonColors(
-                            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                            disabledContentColor = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.5f),
-                        ),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = AppIcons.Refresh,
-                            contentDescription = "به‌روزرسانی",
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                        if (!isCompact && userName.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Person,
+                                    contentDescription = null,
+                                    tint = colors.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = userName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
 
-                    if (isCompact) {
-                        IconButton(
+                        TopBarActionButton(
+                            icon = if (isDarkTheme) AppIcons.Sun else AppIcons.Moon,
+                            contentDescription = if (isDarkTheme) "تغییر به حالت روشن" else "تغییر به حالت تاریک",
+                            onClick = { onToggleDarkMode?.invoke() },
+                            enabled = onToggleDarkMode != null,
+                            containerColor = actionContainer,
+                            contentColor = if (isDarkTheme) statusColors.lowContent else colors.onSurface,
+                        )
+
+                        TopBarActionButton(
+                            icon = AppIcons.Refresh,
+                            contentDescription = "به‌روزرسانی",
+                            onClick = onRefresh,
+                            enabled = !isRefreshing,
+                            containerColor = actionContainer,
+                            contentColor = colors.onSurface,
+                        )
+
+                        TopBarActionButton(
+                            icon = AppIcons.Logout,
+                            contentDescription = "خروج",
                             onClick = onLogout,
-                            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.inverseOnSurface),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Logout,
-                                contentDescription = "خروج",
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    } else {
-                        TextButton(
-                            onClick = onLogout,
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.inverseOnSurface),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Logout,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "خروج",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
+                            containerColor = statusColors.criticalContainer.copy(alpha = 0.6f),
+                            contentColor = statusColors.criticalContent,
+                            borderColor = statusColors.criticalBorder ?: colors.outlineVariant,
+                        )
                     }
                 }
             }
+            HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
         }
     }
 }
@@ -454,51 +662,44 @@ fun InlineFeedbackBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = MaterialTheme.colorScheme
     val statusColors = AppThemeTokens.statusColors
-    val containerColor = if (isError) MaterialTheme.colorScheme.errorContainer else statusColors.healthyContainer
-    val contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.primary
-    val borderColor = if (isError) MaterialTheme.colorScheme.error.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline
+    val containerColor = if (isError) statusColors.criticalContainer else statusColors.healthyContainer
+    val contentColor = if (isError) statusColors.criticalContent else statusColors.healthyContent
+    val borderColor = (if (isError) statusColors.criticalBorder else statusColors.healthyBorder)
+        ?: colors.outlineVariant
     val icon = if (isError) AppIcons.Warning else AppIcons.Check
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = FieldShape,
         color = containerColor,
         contentColor = contentColor,
         border = BorderStroke(1.dp, borderColor),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Surface(
-                shape = CircleShape,
-                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
-                contentColor = if (isError) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSecondary,
-            ) {
-                Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
             Text(
                 text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.weight(1f),
             )
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(44.dp),
             ) {
                 Icon(
                     imageVector = AppIcons.Close,
                     contentDescription = "بستن",
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
