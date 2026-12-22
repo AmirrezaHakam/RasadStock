@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,28 +24,34 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import org.example.project.theme.AppThemeTokens
 import org.example.project.ui.components.AppIcons
-import org.example.project.ui.components.RasadCard
 import org.example.project.ui.components.RasadClickableCard
 import org.example.project.ui.components.RasadSegmentedSelector
+import org.example.project.ui.components.rasadFieldColors
 
 private enum class LoginRoleTab(val label: String) {
     SUPERVISOR("مسئول شیفت"),
@@ -61,7 +67,8 @@ fun LoginScreen(
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(LoginRoleTab.SUPERVISOR) }
     var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var dismissedError by rememberSaveable { mutableStateOf<String?>(null) }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -73,91 +80,39 @@ fun LoginScreen(
                 .systemBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp),
+                .padding(horizontal = 16.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            RasadCard(
+            Surface(
                 modifier = Modifier
-                    .widthIn(max = 440.dp)
+                    .widthIn(max = 350.dp)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = AppThemeTokens.surfaceColors.card,
+                border = BorderStroke(1.dp, AppThemeTokens.surfaceColors.outline),
+                shadowElevation = 2.dp,
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                    ) {
-                        Box(
-                            modifier = Modifier.size(56.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Warehouse,
-                                contentDescription = null,
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
+                    BrandHeader()
+
+                    if (errorMessage != null && dismissedError != errorMessage) {
+                        LoginErrorBanner(
+                            message = errorMessage,
+                            onDismiss = { dismissedError = errorMessage },
+                        )
                     }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    Text(
-                        text = "رصد انبار",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Text(
-                        text = "سامانه پایش موجودی و ثبت حواله شیفت شعبه",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-
-                    if (errorMessage != null) {
-                        Spacer(Modifier.height(16.dp))
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Warning,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = errorMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(20.dp))
 
                     RoleTabSwitcher(
                         selectedTab = selectedTab,
                         enabled = !isLoading,
                         onSelectTab = { selectedTab = it },
                     )
-
-                    Spacer(Modifier.height(18.dp))
 
                     when (selectedTab) {
                         LoginRoleTab.SUPERVISOR -> {
@@ -180,6 +135,99 @@ fun LoginScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrandHeader() {
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    val status = AppThemeTokens.statusColors
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = colors.primaryContainer,
+            contentColor = colors.primary,
+            border = BorderStroke(1.dp, status.healthyBorder ?: surfaces.outline),
+        ) {
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = AppIcons.Warehouse,
+                    contentDescription = null,
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "رصد انبار",
+                style = MaterialTheme.typography.headlineMedium,
+                color = colors.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "سامانه پایش موجودی و ثبت حواله شیفت شعبه",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoginErrorBanner(
+    message: String,
+    onDismiss: () -> Unit,
+) {
+    val surfaces = AppThemeTokens.surfaceColors
+    val status = AppThemeTokens.statusColors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = status.criticalContainer,
+        contentColor = status.criticalContent,
+        border = BorderStroke(1.dp, status.criticalBorder ?: surfaces.outline),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = AppIcons.Warning,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = message,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(44.dp),
+            ) {
+                Icon(
+                    imageVector = AppIcons.Close,
+                    contentDescription = "بستن پیام",
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
@@ -209,79 +257,116 @@ private fun ManagerCredentialsForm(
     onPasswordChange: (String) -> Unit,
     onSubmit: () -> Unit,
 ) {
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        focusedContainerColor = MaterialTheme.colorScheme.surface,
-        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
-    )
+    val colors = MaterialTheme.colorScheme
+    val fieldColors = rasadFieldColors()
+    val fieldShape = RoundedCornerShape(12.dp)
+    var passwordVisible by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = "برای دسترسی به داشبورد مدیریتی، ایمیل و رمز عبور خود را وارد کنید.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "ایمیل یا نام کاربری",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+            )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = onEmailChange,
+                    placeholder = { Text("nasrin@rasadstock.ir", style = MaterialTheme.typography.bodyMedium) },
+                    singleLine = true,
+                    enabled = !isLoading,
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next,
+                    ),
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                )
+            }
+        }
 
-        OutlinedTextField(
-            value = email,
-            onValueChange = onEmailChange,
-            label = { Text("ایمیل یا نام کاربری") },
-            singleLine = true,
-            enabled = !isLoading,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Email,
-                imeAction = ImeAction.Next,
-            ),
-            shape = RoundedCornerShape(12.dp),
-            colors = fieldColors,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        OutlinedTextField(
-            value = password,
-            onValueChange = onPasswordChange,
-            label = { Text("رمز عبور") },
-            singleLine = true,
-            enabled = !isLoading,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                imeAction = ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(
-                onDone = {
-                    if (!isLoading) onSubmit()
-                },
-            ),
-            shape = RoundedCornerShape(12.dp),
-            colors = fieldColors,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "رمز عبور",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+            )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = onPasswordChange,
+                    placeholder = { Text("••••••••", style = MaterialTheme.typography.bodyMedium) },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            enabled = !isLoading,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (passwordVisible) AppIcons.VisibilityOff else AppIcons.Visibility,
+                                contentDescription = if (passwordVisible) "پنهان کردن رمز عبور" else "نمایش رمز عبور",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    enabled = !isLoading,
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (!isLoading) onSubmit()
+                        },
+                    ),
+                    shape = fieldShape,
+                    colors = fieldColors,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                )
+            }
+        }
 
         Button(
             onClick = onSubmit,
             enabled = !isLoading,
-            shape = RoundedCornerShape(12.dp),
+            shape = fieldShape,
             colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
+                containerColor = colors.primary,
+                contentColor = colors.onPrimary,
             ),
-            contentPadding = PaddingValues(vertical = 14.dp),
-            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
         ) {
             if (isLoading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.onPrimary,
+                    color = colors.onPrimary,
                 )
                 Spacer(Modifier.size(8.dp))
             }
-            Text("ورود مدیر", style = MaterialTheme.typography.labelLarge)
+            Text(
+                text = "ورود مدیر شعبه",
+                style = MaterialTheme.typography.labelLarge,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -292,20 +377,16 @@ private fun SupervisorQuickEntryCard(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
     RasadClickableCard(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        containerColor = if (isCardLoading) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        borderColor = if (isCardLoading) {
-            MaterialTheme.colorScheme.outline
-        } else {
-            MaterialTheme.colorScheme.outlineVariant
-        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+        containerColor = if (isCardLoading) colors.primaryContainer.copy(alpha = 0.45f) else surfaces.tile,
+        borderColor = if (isCardLoading) colors.primary else surfaces.outlineStrong,
         contentPadding = PaddingValues(14.dp),
     ) {
         Row(
@@ -315,11 +396,11 @@ private fun SupervisorQuickEntryCard(
         ) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.primary,
+                color = colors.primaryContainer,
+                contentColor = colors.primary,
             ) {
                 Box(
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(44.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -337,12 +418,12 @@ private fun SupervisorQuickEntryCard(
                 Text(
                     text = "ورود سریع مسئول شیفت",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = colors.onSurface,
                 )
                 Text(
                     text = "ثبت حواله مصرفی شیفت",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.onSurfaceVariant,
                 )
             }
 
@@ -350,13 +431,13 @@ private fun SupervisorQuickEntryCard(
                 CircularProgressIndicator(
                     modifier = Modifier.size(20.dp),
                     strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = colors.primary,
                 )
             } else {
                 Icon(
                     imageVector = AppIcons.ChevronForward,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = colors.primary,
                     modifier = Modifier.size(20.dp),
                 )
             }
