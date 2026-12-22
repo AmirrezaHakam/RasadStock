@@ -1,9 +1,10 @@
 package org.example.project.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,11 +42,14 @@ import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.Color
@@ -62,51 +67,198 @@ import org.example.project.theme.LocalToggleDarkTheme
 @Composable
 fun RasadLaunchLoader(modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    val statusColors = AppThemeTokens.statusColors
     val transition = rememberInfiniteTransition(label = "Warehouse doors")
     val open by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = keyframes {
+                durationMillis = 3200
+                0f at 0
+                0f at 480
+                1f at 1440
+                1f at 2080
+                0f at 3040
+                0f at 3200
+            },
+            repeatMode = RepeatMode.Restart,
+        ),
         label = "Door opening",
     )
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Canvas(
-            Modifier
-                .size(88.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(colors.primaryContainer),
+    val sweep by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "Progress sweep",
+    )
+    val splashCanvas = colors.inverseSurface
+    val splashContent = colors.inverseOnSurface
+    val splashAccent = colors.inversePrimary
+    val markContainer = surfaces.cardPure
+
+    Box(modifier.fillMaxSize().background(splashCanvas)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            scale(size.width / 88f, pivot = Offset.Zero) {
-                val warehouse = Path().apply {
-                    moveTo(12f, 35f)
-                    lineTo(44f, 16f)
-                    lineTo(76f, 35f)
-                    lineTo(76f, 69f)
-                    lineTo(12f, 69f)
-                    close()
+            Spacer(Modifier.height(48.dp))
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = markContainer,
+                ) {
+                    Canvas(
+                        Modifier
+                            .size(92.dp)
+                            .padding(18.dp),
+                    ) {
+                        scale(size.width / 52f, pivot = Offset.Zero) {
+                            val roof = Path().apply {
+                                moveTo(6f, 22f)
+                                lineTo(26f, 9f)
+                                lineTo(46f, 22f)
+                            }
+                            val walls = Path().apply {
+                                moveTo(11f, 20f)
+                                lineTo(11f, 42f)
+                                lineTo(41f, 42f)
+                                lineTo(41f, 20f)
+                            }
+                            drawPath(
+                                roof,
+                                colors.primary,
+                                style = Stroke(2.75f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+                            drawPath(
+                                walls,
+                                colors.onSurface,
+                                style = Stroke(2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+
+                            clipRect(16f, 24f, 36f, 42f) {
+                                drawRect(
+                                    colors.onSurface.copy(alpha = 0.16f),
+                                    Offset(16f, 24f),
+                                    Size(20f, 18f),
+                                )
+                                val crateAlpha = 0.25f + 0.75f * open
+                                val crateCorner = CornerRadius(1f, 1f)
+                                drawRoundRect(
+                                    statusColors.lowContent.copy(alpha = crateAlpha),
+                                    Offset(20f, 34f),
+                                    Size(5.5f, 6f),
+                                    crateCorner,
+                                )
+                                drawRoundRect(
+                                    colors.primary.copy(alpha = crateAlpha),
+                                    Offset(26.5f, 34f),
+                                    Size(5.5f, 6f),
+                                    crateCorner,
+                                )
+                                drawRoundRect(
+                                    colors.secondary.copy(alpha = crateAlpha),
+                                    Offset(23.2f, 27.5f),
+                                    Size(5.5f, 5.5f),
+                                    crateCorner,
+                                )
+
+                                val travel = 6.5f * open
+                                val doorCorner = CornerRadius(1.2f, 1.2f)
+                                val doorSize = Size(9f, 17.5f)
+                                val leftDoor = Offset(16.5f - travel, 24.5f)
+                                val rightDoor = Offset(26.5f + travel, 24.5f)
+                                val doorStroke = Stroke(2f, join = StrokeJoin.Round)
+                                drawRoundRect(markContainer, leftDoor, doorSize, doorCorner)
+                                drawRoundRect(colors.primary, leftDoor, doorSize, doorCorner, style = doorStroke)
+                                drawRoundRect(markContainer, rightDoor, doorSize, doorCorner)
+                                drawRoundRect(colors.primary, rightDoor, doorSize, doorCorner, style = doorStroke)
+                                drawLine(
+                                    colors.primary,
+                                    Offset(23.5f - travel, 32f),
+                                    Offset(23.5f - travel, 35f),
+                                    strokeWidth = 1.8f,
+                                    cap = StrokeCap.Round,
+                                )
+                                drawLine(
+                                    colors.primary,
+                                    Offset(28.5f + travel, 32f),
+                                    Offset(28.5f + travel, 35f),
+                                    strokeWidth = 1.8f,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                        }
+                    }
                 }
-                drawPath(warehouse, colors.primary)
-                drawRect(colors.primaryContainer, Offset(22f, 37f), Size(44f, 32f))
-                drawRect(colors.primary, Offset(30f, 56f), Size(13f, 11f))
-                drawRect(colors.primary, Offset(45f, 56f), Size(13f, 11f))
-                drawRect(colors.primary, Offset(37f, 43f), Size(13f, 11f))
-                clipRect(22f, 37f, 66f, 69f) {
-                    val travel = 21f * open
-                    drawRect(colors.primary, Offset(22f - travel, 37f), Size(22f, 32f))
-                    drawRect(colors.onPrimaryContainer, Offset(44f + travel, 37f), Size(22f, 32f))
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "رصد انبار",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = splashContent,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = "مدیریت هوشمند موجودی شعب",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = splashAccent,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
+
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 220.dp)
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Canvas(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(6.dp),
+                ) {
+                    val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                    drawRoundRect(
+                        splashContent.copy(alpha = 0.2f),
+                        cornerRadius = radius,
+                    )
+                    val sweepWidth = size.width * 0.5f
+                    val sweepX = (size.width + sweepWidth) * (1f - sweep) - sweepWidth
+                    clipRect(0f, 0f, size.width, size.height) {
+                        drawRoundRect(
+                            markContainer,
+                            topLeft = Offset(sweepX, 0f),
+                            size = Size(sweepWidth, size.height),
+                            cornerRadius = radius,
+                        )
+                    }
+                }
+                Text(
+                    text = "در حال آماده‌سازی · نسخه ۱.۴.۰",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = splashAccent,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
-        Text(
-            "رصد انبار",
-            Modifier.padding(top = 12.dp),
-            style = MaterialTheme.typography.headlineSmall,
-            color = colors.onBackground,
-        )
-        Text("در حال بارگذاری...", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
 }
 

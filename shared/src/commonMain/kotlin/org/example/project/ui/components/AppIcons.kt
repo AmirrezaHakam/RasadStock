@@ -170,6 +170,71 @@ object AppIcons {
         )
     }
 
+    /** Material Symbols `person_add` — substitute supervisor tile. */
+    val PersonAdd: ImageVector by lazy {
+        icon(
+            name = "PersonAdd",
+            pathData = "M15,12C17.33,12 19,10.33 19,8C19,5.67 17.33,4 15,4C12.67,4 11,5.67 11,8C11,10.33 12.67,12 15,12ZM6,10V7H4V10H1V12H4V15H6V12H9V10H6ZM15,14C12.33,14 7,15.33 7,18V20H23V18C23,15.33 17.67,14 15,14Z",
+        )
+    }
+
+    /** Material Symbols `restore` — restored draft notice. */
+    val Restore: ImageVector by lazy {
+        icon(
+            name = "Restore",
+            pathData = "M13,3C8.03,3 4,7.03 4,12H1L4.89,15.89L4.96,16.03L9,12H6C6,8.13 9.13,5 13,5C16.87,5 20,8.13 20,12C20,15.87 16.87,19 13,19C11.07,19 9.32,18.21 8.06,16.94L6.64,18.36C8.27,19.99 10.51,21 13,21C17.97,21 22,16.97 22,12C22,7.03 17.97,3 13,3ZM12,8V13L16.28,15.54L17,14.33L13.5,12.25V8H12Z",
+        )
+    }
+
+    /** Material Symbols `swap_horiz` — change active shift. */
+    val SwapHoriz: ImageVector by lazy {
+        icon(
+            name = "SwapHoriz",
+            pathData = "M6.99,11L3,15L6.99,19V16H14V14H6.99V11ZM21,9L17.01,5V8H10V10H17.01V13L21,9Z",
+        )
+    }
+
+    /** Material Symbols `receipt_long` — sticky draft dock. */
+    val ReceiptLong: ImageVector by lazy {
+        icon(
+            name = "ReceiptLong",
+            pathData = "M19.5,3.5L18,2L16.5,3.5L15,2L13.5,3.5L12,2L10.5,3.5L9,2L7.5,3.5L6,2L4.5,3.5L3,2V22L4.5,20.5L6,22L7.5,20.5L9,22L10.5,20.5L12,22L13.5,20.5L15,22L16.5,20.5L18,22L19.5,20.5L21,22V2L19.5,3.5ZM19,19.09H5V4.91H19V19.09ZM6,15H18V17H6V15ZM6,11H18V13H6V11ZM6,7H18V9H6V7Z",
+        )
+    }
+
+    /** Material Symbols `remove` — stepper decrease. */
+    val Remove: ImageVector by lazy {
+        icon(
+            name = "Remove",
+            pathData = "M19,13H5V11H19V13Z",
+        )
+    }
+
+    /** Material Symbols `arrow_back` — dock trailing affordance. */
+    val ArrowBack: ImageVector by lazy {
+        icon(
+            name = "ArrowBack",
+            pathData = "M20,11H7.83L13.42,5.41L12,4L4,12L12,20L13.42,18.59L7.83,13H20V11Z",
+            autoMirrored = true,
+        )
+    }
+
+    /** Material Symbols `visibility` — show password. */
+    val Visibility: ImageVector by lazy {
+        icon(
+            name = "Visibility",
+            pathData = "M12,4.5C7,4.5 2.73,7.61 1,12C2.73,16.39 7,19.5 12,19.5C17,19.5 21.27,16.39 23,12C21.27,7.61 17,4.5 12,4.5ZM12,17C9.24,17 7,14.76 7,12C7,9.24 9.24,7 12,7C14.76,7 17,9.24 17,12C17,14.76 14.76,17 12,17ZM12,9C10.34,9 9,10.34 9,12C9,13.66 10.34,15 12,15C13.66,15 15,13.66 15,12C15,10.34 13.66,9 12,9Z",
+        )
+    }
+
+    /** Material Symbols `visibility_off` — hide password. */
+    val VisibilityOff: ImageVector by lazy {
+        icon(
+            name = "VisibilityOff",
+            pathData = "M12,7C14.76,7 17,9.24 17,12C17,12.64 16.87,13.26 16.64,13.83L19.56,16.75C21.07,15.49 22.26,13.86 23,12C21.27,7.61 17,4.5 12,4.5C10.6,4.5 9.26,4.75 8.03,5.23L10.16,7.36C10.71,7.13 11.33,7 12,7ZM2,4.27L4.28,6.55L4.73,7C3.08,8.3 1.78,10.02 1,12C2.73,16.39 7,19.5 12,19.5C13.55,19.5 15.03,19.2 16.38,18.66L16.8,19.08L19.73,22L21,20.73L3.27,3L2,4.27ZM7.53,9.8L9.08,11.35C9.03,11.56 9,11.78 9,12C9,13.66 10.34,15 12,15C12.22,15 12.44,14.97 12.65,14.92L14.2,16.47C13.53,16.8 12.79,17 12,17C9.24,17 7,14.76 7,12C7,11.21 7.2,10.47 7.53,9.8ZM11.47,11.7L12.3,12.53C12.3,12.56 12.3,12.58 12.3,12.6C12.3,12.86 12.2,13.09 12.03,13.26C11.86,13.43 11.63,13.53 11.37,13.53C11.34,13.53 11.32,13.53 11.29,13.53L11.47,11.7Z",
+        )
+    }
+
     private fun icon(
         name: String,
         pathData: String,
