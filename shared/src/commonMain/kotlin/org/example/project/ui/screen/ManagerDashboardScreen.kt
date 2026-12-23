@@ -125,6 +125,7 @@ fun ManagerDashboardScreen(
     admin: AdminInventoryState,
     adminActions: AdminInventoryActions,
     bulkStockActions: BulkStockActions,
+    summaryError: String?,
     errorMessage: String?,
     successMessage: String?,
     onRefresh: () -> Unit,
@@ -135,6 +136,7 @@ fun ManagerDashboardScreen(
     onOrderOverrideReset: (String) -> Unit,
     onSubmitAdjustment: (itemId: String, rawDelta: String, type: MovementType, note: String?) -> Unit,
     onClearMessages: () -> Unit,
+    onSwitchToDispatch: (() -> Unit)? = null,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -150,6 +152,9 @@ fun ManagerDashboardScreen(
                 isRefreshing = isLoading,
                 onRefresh = onRefresh,
                 onLogout = onLogout,
+                modeSwitchLabel = if (onSwitchToDispatch != null) "ثبت حواله" else null,
+                modeSwitchEnabled = !isBranchSwitching,
+                onModeSwitch = onSwitchToDispatch,
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -203,7 +208,7 @@ fun ManagerDashboardScreen(
                         isAdjusting = isAdjusting || isBranchSwitching || isLoading,
                         isTableCompact = isTableCompact,
                         horizontal = horizontal,
-                        errorMessage = errorMessage,
+                        errorMessage = summaryError,
                         onRefresh = onRefresh,
                         onFilterChange = onFilterChange,
                         onSubmitAdjustment = onSubmitAdjustment,
@@ -213,6 +218,9 @@ fun ManagerDashboardScreen(
 
                     2 -> OrderTab(
                         summary = summary,
+                        isLoading = isLoading,
+                        summaryError = summaryError,
+                        onRefresh = onRefresh,
                         orderOverrides = orderOverrides,
                         isTableCompact = isTableCompact,
                         horizontal = horizontal,
@@ -1153,6 +1161,9 @@ private fun AdjustmentDialog(
 @Composable
 private fun OrderTab(
     summary: List<ReorderSummaryItem>,
+    isLoading: Boolean,
+    summaryError: String?,
+    onRefresh: () -> Unit,
     orderOverrides: Map<String, String>,
     isTableCompact: Boolean,
     horizontal: Dp,
@@ -1258,7 +1269,39 @@ private fun OrderTab(
             }
         }
 
-        if (rows.isEmpty()) {
+        if (rows.isEmpty() && summaryError != null && !isLoading) {
+            item(key = "order-error") {
+                RasadCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Warning,
+                                contentDescription = null,
+                                tint = statusColors.criticalContent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = summaryError.ifBlank { "دریافت موجودی انبار ناموفق بود." },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onRefresh,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, surfaces.outline),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("تلاش دوباره", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        } else if (rows.isEmpty()) {
             item {
                 RasadCard(modifier = Modifier.fillMaxWidth()) {
                     Text(

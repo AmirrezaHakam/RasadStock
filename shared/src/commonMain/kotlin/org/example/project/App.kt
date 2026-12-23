@@ -12,6 +12,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import org.example.project.platform.platformDraftStorage
 import org.example.project.ui.screen.ShiftWorkspace
@@ -72,16 +73,35 @@ fun App(
 
             is AuthState.Authenticated -> {
                 val session = auth.session
+                var adminDispatchMode by rememberSaveable(session.profile.id) { mutableStateOf(false) }
+                val backToManager: (() -> Unit)? = if (session.isAdmin) {
+                    {
+                        if (!state.supervisorDraft.isSubmitting) {
+                            adminDispatchMode = false
+                            viewModel.refreshAll()
+                        }
+                    }
+                } else {
+                    null
+                }
                 when {
-                    !session.isAdmin -> {
+                    !session.isAdmin || adminDispatchMode -> {
                         key(session.profile.id, session.activeBranchId) {
-                            ShiftWorkspace(session, activeRepository, viewModel, state.supervisorDraft, state.errorMessage) { shiftHeader ->
+                            ShiftWorkspace(
+                                session = session,
+                                repository = activeRepository,
+                                vm = viewModel,
+                                draft = state.supervisorDraft,
+                                error = state.errorMessage,
+                                onBackToManager = backToManager,
+                            ) { shiftHeader ->
                                 SupervisorDispatchScreen(
                                     shiftHeader = shiftHeader,
                                     catalog = viewModel.filteredCatalog(),
                                     categories = viewModel.categories(),
                                     draft = state.supervisorDraft,
                                     isCatalogLoading = state.isCatalogLoading,
+                                    catalogError = state.catalogError,
                                     errorMessage = state.errorMessage,
                                     successMessage = state.successMessage,
                                     onRefresh = viewModel::refreshAll,
@@ -96,6 +116,9 @@ fun App(
                                     onUpdateDelayedEntry = viewModel::updateDelayedEntry,
                                     onSubmit = viewModel::submitDispatch,
                                     onClearMessages = viewModel::clearMessages,
+                                    modeSwitchLabel = if (session.isAdmin) "پنل مدیریت" else null,
+                                    modeSwitchEnabled = !state.supervisorDraft.isSubmitting,
+                                    onModeSwitch = backToManager,
                                 )
                             }
                         }
@@ -146,6 +169,7 @@ fun App(
                                 onParseImport = viewModel::parseCatalogImportPreview,
                                 onCommitImport = viewModel::commitCatalogImport,
                             ),
+                            summaryError = state.manager.summaryError,
                             errorMessage = state.errorMessage,
                             successMessage = state.successMessage,
                             onRefresh = viewModel::refreshAll,
@@ -156,6 +180,9 @@ fun App(
                             onOrderOverrideReset = viewModel::resetOrderQuantityOverride,
                             onSubmitAdjustment = viewModel::submitAdjustment,
                             onClearMessages = viewModel::clearMessages,
+                            onSwitchToDispatch = {
+                                if (!state.isBranchSwitching) adminDispatchMode = true
+                            },
                         )
                     }
                 }

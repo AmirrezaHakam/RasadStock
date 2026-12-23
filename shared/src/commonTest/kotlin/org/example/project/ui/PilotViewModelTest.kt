@@ -2,12 +2,20 @@ package org.example.project.ui
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.example.project.data.FakeInventoryRepository
+import org.example.project.data.InventoryRepository
+import org.example.project.domain.model.CatalogItem
+import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.MovementType
 import org.example.project.domain.model.UserRole
 import org.example.project.ui.state.AuthState
@@ -304,5 +312,65 @@ class PilotViewModelTest {
         assertEquals(AuthState.LoggedOut, state.auth)
         assertEquals(false, state.isDemoMode)
         assertTrue(exitedDemo)
+    }
+
+    @Test
+    fun loadFailuresSetCatalogAndSummaryErrorsAndRetryClearsThem() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        var failing = true
+        val connection = object : InventoryRepository by repo {
+            override suspend fun getCatalogWithPresets(): Result<List<CatalogItem>> =
+                if (failing) Result.failure(Exception("java.net.UnknownHostException: offline"))
+                else repo.getCatalogWithPresets()
+
+            override suspend fun getReorderSummary(): Result<List<ReorderSummaryItem>> =
+                if (failing) Result.failure(Exception("HTTP 503 upstream connect error"))
+                else repo.getReorderSummary()
+        }
+        val vm = PilotViewModel(connection, this)
+        advanceUntilIdle()
+
+        val failed = vm.uiState.value
+        val catalogError = assertNotNull(failed.catalogError)
+        val summaryError = assertNotNull(failed.manager.summaryError)
+        assertTrue(failed.catalog.isEmpty())
+        assertTrue(failed.manager.reorderSummary.isEmpty())
+        // Raw English transport text must never reach the UI.
+        assertFalse(catalogError.any { it in 'a'..'z' || it in 'A'..'Z' })
+        assertFalse(summaryError.any { it in 'a'..'z' || it in 'A'..'Z' })
+
+        failing = false
+        vm.loadCatalog()
+        vm.loadManagerData()
+        assertNull(vm.uiState.value.catalogError)
+        assertNull(vm.uiState.value.manager.summaryError)
+        advanceUntilIdle()
+
+        val recovered = vm.uiState.value
+        assertNull(recovered.catalogError)
+        assertNull(recovered.manager.summaryError)
+        assertTrue(recovered.catalog.isNotEmpty())
+    }
+
+    @Test
+    fun unexpectedSessionExpiryReturnsToLoginWithPersianMessage() = runTest {
+        val repo = FakeInventoryRepository()
+        val expired = CompletableDeferred<Unit>()
+        val connection = object : InventoryRepository by repo {
+            override fun observeSessionExpired(): Flow<Unit> = flow {
+                expired.await()
+                emit(Unit)
+            }
+        }
+        val vm = PilotViewModel(connection, this)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.auth is AuthState.Authenticated)
+
+        expired.complete(Unit)
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(AuthState.LoggedOut, state.auth)
+        assertEquals("نشست کاربری شما منقضی شد. لطفاً دوباره وارد شوید.", state.errorMessage)
     }
 }

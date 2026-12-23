@@ -25,6 +25,12 @@
         body:has(canvas) #loading-spinner { display: none; }
         #loading-spinner strong, #loading-spinner small { display: block; }
         #loading-spinner strong { margin-top: 12px; font-size: 24px; }
+        /* Dark splash text: AppDarkColorScheme.onBackground / onSurfaceVariant on the #161B17 canvas.
+           Lives here (not styles.css) so it follows the base color rule above in source order. */
+        @media (prefers-color-scheme: dark) {
+            #loading-spinner { color: #ECEEE9; }
+            #loading-spinner small { color: #A8B5AA; }
+        }
         .door { animation: slide 800ms cubic-bezier(.4, 0, .2, 1) infinite alternate; }
         @media (prefers-reduced-motion: reduce) { .door { animation: none; } }
         .door-left { --travel: -21px; }

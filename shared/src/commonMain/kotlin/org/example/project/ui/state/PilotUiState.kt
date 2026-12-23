@@ -50,6 +50,7 @@ data class ManagerDashboardState(
     val orderQuantityOverrides: Map<String, String> = emptyMap(),
     val isLoading: Boolean = false,
     val isAdjusting: Boolean = false,
+    val summaryError: String? = null,
 )
 
 data class CatalogEditorState(
@@ -125,6 +126,7 @@ data class PilotUiState(
     val isBranchSwitching: Boolean = false,
     val catalog: List<CatalogItem> = emptyList(),
     val isCatalogLoading: Boolean = false,
+    val catalogError: String? = null,
     val supervisorDraft: SupervisorDraftState = SupervisorDraftState(),
     val manager: ManagerDashboardState = ManagerDashboardState(),
     val admin: AdminInventoryState = AdminInventoryState(),

@@ -7,6 +7,9 @@ import org.example.project.domain.util.StockAdjustment
 
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.status.SessionStatus
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.*
@@ -48,6 +51,20 @@ class SupabaseInventoryRepository(
         }
         activeBranchId = null
         buildSession(preferredBranchId = null) ?: error("Signed in but profile was not found")
+    }
+
+    override fun observeSessionExpired(): Flow<Unit> = flow {
+        var wasAuthenticated = false
+        client.auth.sessionStatus.collect { status ->
+            when (status) {
+                is SessionStatus.Authenticated -> wasAuthenticated = true
+                is SessionStatus.NotAuthenticated -> {
+                    if (wasAuthenticated && !status.isSignOut) emit(Unit)
+                    wasAuthenticated = false
+                }
+                else -> Unit
+            }
+        }
     }
 
     override suspend fun signOut(): Result<Unit> = runCatching {

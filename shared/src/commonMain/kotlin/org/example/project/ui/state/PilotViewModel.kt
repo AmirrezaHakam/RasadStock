@@ -38,6 +38,25 @@ import org.example.project.domain.util.parseNonNegativeNumber
 import org.example.project.domain.util.parsePositiveNumber
 import org.example.project.domain.util.toPersianDigits
 
+private const val NETWORK_ERROR_MESSAGE = "ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید."
+private const val SESSION_EXPIRED_MESSAGE = "نشست کاربری شما منقضی شد. لطفاً دوباره وارد شوید."
+private val NETWORK_HINTS = listOf(
+    "network", "timeout", "timed out", "connect", "resolve", "offline", "unreachable", "socket", "http", "ioexception",
+)
+
+// Persian domain messages pass through; raw English Postgrest/Ktor/network text never reaches a banner.
+internal fun Throwable.userMessage(fallback: String): String {
+    val raw = message?.trim().orEmpty()
+    if (raw.any { it in '\u0600'..'\u06FF' }) return raw
+    val lower = raw.lowercase()
+    val kind = (this::class.simpleName ?: "").lowercase()
+    return when {
+        "invalid login" in lower || "invalid_credentials" in lower -> "ایمیل یا رمز عبور نادرست است."
+        NETWORK_HINTS.any { it in lower || it in kind } -> NETWORK_ERROR_MESSAGE
+        else -> fallback
+    }
+}
+
 class PilotViewModel(
     private val repository: InventoryRepository,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
@@ -145,6 +164,9 @@ class PilotViewModel(
 
     init {
         scope.launch {
+            repository.observeSessionExpired().collect { handleSessionExpired() }
+        }
+        scope.launch {
             repository.currentSession().onSuccess { session ->
                 if (session != null) {
                     _uiState.update { it.copy(auth = AuthState.Authenticated(session)) }
@@ -153,6 +175,14 @@ class PilotViewModel(
             }.onFailure { restoreOfflineWorkspace() }
             _uiState.update { if (it.auth == AuthState.Loading) it.copy(auth = AuthState.LoggedOut) else it }
         }
+    }
+
+    // Unexpected expiry only: the saved shift draft stays on disk for the next sign-in.
+    private fun handleSessionExpired() {
+        if (_uiState.value.auth !is AuthState.Authenticated) return
+        records = null
+        requestId = null
+        _uiState.update { PilotUiState(auth = AuthState.LoggedOut, errorMessage = SESSION_EXPIRED_MESSAGE) }
     }
 
     // Only the SDK's locally authenticated user may reopen their own saved lines.
@@ -231,7 +261,7 @@ class PilotViewModel(
                     _uiState.update {
                         it.copy(
                             auth = AuthState.LoggedOut,
-                            errorMessage = error.message?.takeIf { m -> m.isNotBlank() } ?: "ورود ناموفق بود.",
+                            errorMessage = error.userMessage("ورود ناموفق بود."),
                         )
                     }
                 },
@@ -297,7 +327,7 @@ class PilotViewModel(
                     _uiState.update {
                         it.copy(
                             isBranchSwitching = false,
-                            errorMessage = error.message ?: "تغییر شعبه ناموفق بود.",
+                            errorMessage = error.userMessage("تغییر شعبه ناموفق بود."),
                         )
                     }
                 },
@@ -306,17 +336,20 @@ class PilotViewModel(
     }
 
     fun loadCatalog() {
-        _uiState.update { it.copy(isCatalogLoading = true) }
+        _uiState.update { it.copy(isCatalogLoading = true, catalogError = null) }
         scope.launch {
             repository.getCatalogWithPresets().fold(
                 onSuccess = { items ->
-                    _uiState.update { it.copy(catalog = items, isCatalogLoading = false) }
+                    _uiState.update { it.copy(catalog = items, isCatalogLoading = false, catalogError = null) }
                 },
                 onFailure = { error ->
+                    val message = error.userMessage("بارگذاری فهرست کالا ناموفق بود.")
                     _uiState.update {
                         it.copy(
                             isCatalogLoading = false,
-                            errorMessage = error.message ?: "بارگذاری فهرست کالا ناموفق بود.",
+                            catalogError = message,
+                            // Stale data stays visible, so surface the failure in the banner instead.
+                            errorMessage = if (it.catalog.isEmpty()) it.errorMessage else message,
                         )
                     }
                 },
@@ -491,7 +524,7 @@ class PilotViewModel(
                     _uiState.update {
                         it.copy(
                             supervisorDraft = it.supervisorDraft.copy(isSubmitting = false),
-                            errorMessage = error.message ?: "ثبت حواله ناموفق بود.",
+                            errorMessage = error.userMessage("ثبت حواله ناموفق بود."),
                         )
                     }
                 },
@@ -501,18 +534,18 @@ class PilotViewModel(
 
     fun loadManagerData() {
         if (_uiState.value.manager.isAdjusting) return
-        _uiState.update { it.copy(manager = it.manager.copy(isLoading = true)) }
+        _uiState.update { it.copy(manager = it.manager.copy(isLoading = true, summaryError = null)) }
         scope.launch {
             val summaryResult = repository.getReorderSummary()
             _uiState.update { state ->
                 val summary = summaryResult.getOrElse { emptyList() }
-                val error = summaryResult.exceptionOrNull()?.message ?: state.errorMessage
+                val error = summaryResult.exceptionOrNull()?.userMessage("دریافت موجودی انبار ناموفق بود.")
                 state.copy(
                     manager = state.manager.copy(
                         reorderSummary = summary,
                         isLoading = false,
+                        summaryError = error,
                     ),
-                    errorMessage = if (summaryResult.isFailure) error else state.errorMessage,
                 )
             }
         }
@@ -594,7 +627,7 @@ class PilotViewModel(
                         StockAdjustment(Uuid.random().toString(), checkNotNull(row.item).id, checkNotNull(row.delta), row.note)
                     }
                     current.copy(admin = current.admin.copy(bulkStock = stock.copy(preview = preview, adjustments = adjustments)),
-                        errorMessage = result.exceptionOrNull()?.message ?: if (preview?.rows?.isEmpty() == true) "هیچ سطر داده‌ای پیدا نشد." else null)
+                        errorMessage = result.exceptionOrNull()?.userMessage("پیش‌نمایش تغییر موجودی ناموفق بود.") ?: if (preview?.rows?.isEmpty() == true) "هیچ سطر داده‌ای پیدا نشد." else null)
                 }
             }
         }
@@ -651,7 +684,7 @@ class PilotViewModel(
                     } else current.admin,
                     successMessage = result.getOrNull(),
                     errorMessage = when {
-                        result.isFailure -> result.exceptionOrNull()?.message ?: "ثبت تعدیل ناموفق بود."
+                        result.isFailure -> result.exceptionOrNull()?.userMessage("ثبت تعدیل ناموفق بود.") ?: "ثبت تعدیل ناموفق بود."
                         refreshed?.isFailure == true -> "موجودی ثبت شد، اما دریافت موجودی جدید ممکن نشد."
                         else -> null
                     },
@@ -675,7 +708,7 @@ class PilotViewModel(
                     _uiState.update {
                         it.copy(
                             admin = it.admin.copy(isLoading = false),
-                            errorMessage = error.message ?: "بارگذاری فهرست مدیریتی ناموفق بود.",
+                            errorMessage = error.userMessage("بارگذاری فهرست مدیریتی ناموفق بود."),
                         )
                     }
                 },
@@ -840,7 +873,7 @@ class PilotViewModel(
                 onFailure = { error ->
                     updateCatalogEditor { it.copy(isSaving = false) }
                     _uiState.update {
-                        it.copy(errorMessage = error.message ?: "ذخیره کالا ناموفق بود.")
+                        it.copy(errorMessage = error.userMessage("ذخیره کالا ناموفق بود."))
                     }
                 },
             )
@@ -872,7 +905,7 @@ class PilotViewModel(
                     _uiState.update {
                         it.copy(
                             admin = it.admin.copy(togglingItemId = null),
-                            errorMessage = error.message ?: "تغییر وضعیت کالا ناموفق بود.",
+                            errorMessage = error.userMessage("تغییر وضعیت کالا ناموفق بود."),
                         )
                     }
                 },
@@ -951,7 +984,7 @@ class PilotViewModel(
                     _uiState.update {
                         it.copy(
                             admin = it.admin.copy(isCommitting = false),
-                            errorMessage = error.message ?: "ثبت فهرست کالا ناموفق بود.",
+                            errorMessage = error.userMessage("ثبت فهرست کالا ناموفق بود."),
                         )
                     }
                 },

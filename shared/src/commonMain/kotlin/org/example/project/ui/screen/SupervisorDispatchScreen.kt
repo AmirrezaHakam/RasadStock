@@ -106,6 +106,7 @@ fun SupervisorDispatchScreen(
     categories: List<String>,
     draft: SupervisorDraftState,
     isCatalogLoading: Boolean,
+    catalogError: String?,
     errorMessage: String?,
     successMessage: String?,
     onRefresh: () -> Unit,
@@ -121,6 +122,9 @@ fun SupervisorDispatchScreen(
     onSubmit: () -> Unit,
     onClearMessages: () -> Unit,
     shiftHeader: @Composable () -> Unit = {},
+    modeSwitchLabel: String? = null,
+    modeSwitchEnabled: Boolean = true,
+    onModeSwitch: (() -> Unit)? = null,
 ) {
     val customInputs = remember { mutableStateMapOf<String, String>() }
     var showMobileDraftSheet by remember { mutableStateOf(false) }
@@ -140,6 +144,9 @@ fun SupervisorDispatchScreen(
                 isRefreshing = isCatalogLoading,
                 onRefresh = onRefresh,
                 onLogout = onLogout,
+                modeSwitchLabel = modeSwitchLabel,
+                modeSwitchEnabled = modeSwitchEnabled,
+                onModeSwitch = onModeSwitch,
             )
         },
     ) { padding ->
@@ -187,7 +194,7 @@ fun SupervisorDispatchScreen(
                             isWide = true,
                             catalog = catalog,
                             categories = categories,
-                            catalogError = errorMessage,
+                            catalogError = catalogError,
                             draft = draft,
                             isCatalogLoading = isCatalogLoading,
                             customInputs = customInputs,
@@ -237,7 +244,7 @@ fun SupervisorDispatchScreen(
                             isWide = false,
                             catalog = catalog,
                             categories = categories,
-                            catalogError = errorMessage,
+                            catalogError = catalogError,
                             draft = draft,
                             isCatalogLoading = isCatalogLoading,
                             customInputs = customInputs,

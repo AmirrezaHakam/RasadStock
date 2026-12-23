@@ -1,5 +1,7 @@
 ﻿package org.example.project.data
 
+import kotlinx.coroutines.flow.Flow
+
 import org.example.project.domain.model.*
 import org.example.project.domain.util.StockAdjustment
 
@@ -18,6 +20,9 @@ interface InventoryRepository {
     suspend fun signIn(email: String, password: String): Result<UserSession>
 
     suspend fun signOut(): Result<Unit>
+
+    /** Emits when an authenticated session ends unexpectedly (not via [signOut]). */
+    fun observeSessionExpired(): Flow<Unit>
 
     suspend fun cachedUserId(): String?
 

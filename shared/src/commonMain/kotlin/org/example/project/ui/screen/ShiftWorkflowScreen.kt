@@ -58,6 +58,7 @@ import org.example.project.ui.state.SupervisorDraftState
 internal fun ShiftWorkspace(
     session: UserSession, repository: InventoryRepository, vm: PilotViewModel,
     draft: SupervisorDraftState, error: String?,
+    onBackToManager: (() -> Unit)? = null,
     content: @Composable (shiftHeader: @Composable () -> Unit) -> Unit,
 ) {
     val branch = session.activeBranchId
@@ -173,16 +174,44 @@ internal fun ShiftWorkspace(
                         }
                     }
                 } else {
-                    Surface(
-                        onClick = vm::signOut,
-                        modifier = Modifier.size(44.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        color = status.criticalContainer.copy(alpha = 0.6f),
-                        contentColor = status.criticalContent,
-                        border = BorderStroke(1.dp, status.criticalBorder ?: surfaces.outline),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(AppIcons.Logout, "خروج از حساب", Modifier.size(20.dp))
+                        if (onBackToManager != null) {
+                            Surface(
+                                onClick = onBackToManager,
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.primaryContainer,
+                                contentColor = colors.onPrimaryContainer,
+                                border = BorderStroke(1.dp, status.healthyBorder ?: surfaces.outline),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .heightIn(min = 44.dp)
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "پنل مدیریت",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            onClick = vm::signOut,
+                            modifier = Modifier.size(44.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            color = status.criticalContainer.copy(alpha = 0.6f),
+                            contentColor = status.criticalContent,
+                            border = BorderStroke(1.dp, status.criticalBorder ?: surfaces.outline),
+                        ) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(AppIcons.Logout, "خروج از حساب", Modifier.size(20.dp))
+                            }
                         }
                     }
                 }

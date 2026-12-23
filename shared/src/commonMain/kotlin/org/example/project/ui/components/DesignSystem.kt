@@ -535,6 +535,9 @@ fun AppTopBar(
     isDarkTheme: Boolean = LocalIsDarkTheme.current,
     onToggleDarkMode: (() -> Unit)? = LocalToggleDarkTheme.current,
     isDemoMode: Boolean = LocalIsDemoMode.current,
+    modeSwitchLabel: String? = null,
+    modeSwitchEnabled: Boolean = true,
+    onModeSwitch: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
@@ -589,6 +592,7 @@ fun AppTopBar(
                                 style = MaterialTheme.typography.titleLarge,
                                 color = colors.onSurface,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             if (!roleLabel.isNullOrBlank() || isDemoMode) {
                                 Row(
@@ -648,6 +652,36 @@ fun AppTopBar(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            }
+                        }
+
+                        if (modeSwitchLabel != null && onModeSwitch != null) {
+                            Surface(
+                                onClick = onModeSwitch,
+                                enabled = modeSwitchEnabled,
+                                shape = RoundedCornerShape(999.dp),
+                                color = colors.primaryContainer.copy(
+                                    alpha = if (modeSwitchEnabled) 1f else 0.5f,
+                                ),
+                                contentColor = colors.onPrimaryContainer.copy(
+                                    alpha = if (modeSwitchEnabled) 1f else 0.5f,
+                                ),
+                                border = BorderStroke(1.dp, statusColors.healthyBorder ?: colors.outlineVariant),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 36.dp)
+                                        .padding(horizontal = if (isCompact) 8.dp else 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = modeSwitchLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
                             }
                         }
 
