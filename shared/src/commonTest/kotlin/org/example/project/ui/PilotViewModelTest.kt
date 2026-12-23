@@ -17,9 +17,13 @@ import org.example.project.data.InventoryRepository
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.MovementType
+import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UserRole
+import org.example.project.ui.screen.filterManagerSummary
+import org.example.project.ui.screen.managerCategoryOptions
 import org.example.project.ui.state.AuthState
 import org.example.project.ui.state.PilotViewModel
+import org.example.project.ui.state.StockStatusFilter
 import org.example.project.ui.state.SupervisorDraftState
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -401,5 +405,37 @@ class PilotViewModelTest {
         vm.setSearchQuery("")
         vm.setCategoryFilter("مواد اولیه")
         assertEquals(setOf("i-1", "i-3"), vm.filteredCatalog().map { it.id }.toSet())
+    }
+
+    @Test
+    fun managerDashboardFrequentFilterComposesWithStatusAndSearch() {
+        val summary = listOf(
+            ReorderSummaryItem("i-1", "شیر بادام", "مواد اولیه", "میلی‌لیتر", 10.0, 2.0, 2.0, 1.0, 26.0, StockStatus.CRITICAL),
+            ReorderSummaryItem("i-2", "رول پرینتر", "متفرقه", "رول", 10.0, 15.0, 1.0, 15.0, 0.0, StockStatus.HEALTHY),
+            ReorderSummaryItem("i-3", "شکر قهوه‌ای", "مواد اولیه", "عدد", 10.0, 3.0, 1.0, 3.0, 11.0, StockStatus.CRITICAL),
+        )
+        val frequentIds = setOf("i-1", "i-2")
+
+        assertEquals(
+            listOf(SupervisorDraftState.FREQUENT_CATEGORY_FILTER, "مواد اولیه", "متفرقه"),
+            managerCategoryOptions(summary, frequentIds),
+        )
+        assertEquals(
+            listOf("مواد اولیه", "متفرقه"),
+            managerCategoryOptions(summary, emptySet()),
+        )
+
+        assertEquals(
+            listOf("i-1", "i-2"),
+            filterManagerSummary(summary, StockStatusFilter.ALL, SupervisorDraftState.FREQUENT_CATEGORY_FILTER, "", frequentIds).map { it.itemId },
+        )
+        assertEquals(
+            listOf("i-1"),
+            filterManagerSummary(summary, StockStatusFilter.CRITICAL, SupervisorDraftState.FREQUENT_CATEGORY_FILTER, "", frequentIds).map { it.itemId },
+        )
+        assertEquals(
+            listOf("i-2"),
+            filterManagerSummary(summary, StockStatusFilter.ALL, SupervisorDraftState.FREQUENT_CATEGORY_FILTER, "رول", frequentIds).map { it.itemId },
+        )
     }
 }

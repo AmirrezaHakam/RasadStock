@@ -92,6 +92,42 @@ import org.example.project.ui.components.rasadFieldColors
 import org.example.project.ui.state.AdminInventoryActions
 import org.example.project.ui.state.AdminInventoryState
 import org.example.project.ui.state.StockStatusFilter
+import org.example.project.ui.state.SupervisorDraftState
+
+internal fun managerCategoryOptions(
+    summary: List<ReorderSummaryItem>,
+    frequentItemIds: Set<String>,
+): List<String> {
+    val realCategories = summary.map { it.category }.distinct()
+    return if (summary.any { it.itemId in frequentItemIds }) {
+        listOf(SupervisorDraftState.FREQUENT_CATEGORY_FILTER) + realCategories
+    } else {
+        realCategories
+    }
+}
+
+internal fun filterManagerSummary(
+    summary: List<ReorderSummaryItem>,
+    statusFilter: StockStatusFilter,
+    category: String?,
+    trimmedQuery: String,
+    frequentItemIds: Set<String>,
+): List<ReorderSummaryItem> = summary
+    .filter { item ->
+        val matchesCategory = when (category) {
+            null -> true
+            SupervisorDraftState.FREQUENT_CATEGORY_FILTER -> item.itemId in frequentItemIds
+            else -> item.category == category
+        }
+        (statusFilter.status == null || item.stockStatus == statusFilter.status) &&
+            matchesCategory &&
+            (trimmedQuery.isBlank() || item.name.contains(trimmedQuery) || item.category.contains(trimmedQuery))
+    }
+    .sortedWith(
+        compareBy<ReorderSummaryItem> { statusRank(it.stockStatus) }
+            .thenBy { it.estDaysRemaining ?: Double.MAX_VALUE }
+            .thenBy { it.name },
+    )
 
 private const val STOCK_COL_ITEM = 2.3f
 private const val STOCK_COL_STATUS = 0.9f
@@ -137,6 +173,7 @@ fun ManagerDashboardScreen(
     onSubmitAdjustment: (itemId: String, rawDelta: String, type: MovementType, note: String?) -> Unit,
     onClearMessages: () -> Unit,
     onSwitchToDispatch: (() -> Unit)? = null,
+    frequentItemIds: Set<String> = emptySet(),
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -203,6 +240,7 @@ fun ManagerDashboardScreen(
                         branchId = activeBranchId,
                         loadOutflow = loadOutflow,
                         summary = summary,
+                        frequentItemIds = frequentItemIds,
                         statusFilter = statusFilter,
                         isLoading = isLoading,
                         isAdjusting = isAdjusting || isBranchSwitching || isLoading,
@@ -336,6 +374,7 @@ private fun StockHealthTab(
     branchId: String?,
     loadOutflow: suspend (String, Int) -> Result<ItemOutflowReport>,
     summary: List<ReorderSummaryItem>,
+    frequentItemIds: Set<String>,
     statusFilter: StockStatusFilter,
     isLoading: Boolean,
     isAdjusting: Boolean,
@@ -350,23 +389,13 @@ private fun StockHealthTab(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable(branchId) { mutableStateOf<String?>(null) }
     var chartItemId by rememberSaveable(branchId) { mutableStateOf<String?>(null) }
-    val categories = remember(summary) { summary.map { it.category }.distinct() }
+    val categories = remember(summary, frequentItemIds) { managerCategoryOptions(summary, frequentItemIds) }
     val category = selectedCategory?.takeIf { it in categories }
     val counts = remember(summary) { stockCounts(summary) }
     val statusColors = AppThemeTokens.statusColors
     val trimmedQuery = remember(searchQuery) { searchQuery.trim() }
-    val filtered = remember(summary, statusFilter, category, trimmedQuery) {
-        summary
-            .filter { item ->
-                (statusFilter.status == null || item.stockStatus == statusFilter.status) &&
-                    (category == null || item.category == category) &&
-                    (trimmedQuery.isBlank() || item.name.contains(trimmedQuery) || item.category.contains(trimmedQuery))
-            }
-            .sortedWith(
-                compareBy<ReorderSummaryItem> { statusRank(it.stockStatus) }
-                    .thenBy { it.estDaysRemaining ?: Double.MAX_VALUE }
-                    .thenBy { it.name },
-            )
+    val filtered = remember(summary, statusFilter, category, trimmedQuery, frequentItemIds) {
+        filterManagerSummary(summary, statusFilter, category, trimmedQuery, frequentItemIds)
     }
 
     LazyColumn(

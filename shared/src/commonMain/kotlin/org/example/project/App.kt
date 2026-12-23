@@ -132,6 +132,9 @@ fun App(
                             activeBranchId = session.activeBranchId,
                             isBranchSwitching = state.isBranchSwitching,
                             summary = state.manager.reorderSummary,
+                            frequentItemIds = remember(state.catalog) {
+                                state.catalog.filter { it.isFrequent }.map { it.id }.toSet()
+                            },
                             statusFilter = state.manager.statusFilter,
                             orderOverrides = state.manager.orderQuantityOverrides,
                             isLoading = state.manager.isLoading,
