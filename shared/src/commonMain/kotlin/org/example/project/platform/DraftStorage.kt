@@ -13,11 +13,14 @@ expect fun platformDraftStorage(): DraftStorage
 
 class ShiftRecords(private val storage: DraftStorage, private val userId: String, private val branchId: String) {
     private val prefix = "rasad.shift.v1.$userId.$branchId"
-    private val json = Json { ignoreUnknownKeys = true }
 
     companion object {
+        private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+
         fun lastContext(storage: DraftStorage, userId: String): ActiveShiftContext? =
-            storage.read("rasad.shift.v1.$userId.context")?.let { Json.decodeFromString<ActiveShiftContext>(it) }
+            runCatching {
+                storage.read("rasad.shift.v1.$userId.context")?.let { json.decodeFromString<ActiveShiftContext>(it) }
+            }.getOrNull()
     }
 
     fun context() = lastContext(storage, userId)?.takeIf { it.branchId == branchId }

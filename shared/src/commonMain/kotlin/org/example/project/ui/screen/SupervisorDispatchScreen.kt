@@ -568,7 +568,6 @@ private fun ShiftSlotSelector(
 ) {
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
-    val status = AppThemeTokens.statusColors
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -591,8 +590,8 @@ private fun ShiftSlotSelector(
                     enabled = enabled,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(8.dp),
-                    color = if (active) colors.primaryContainer else Color.Transparent,
-                    contentColor = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    color = if (active) surfaces.card else Color.Transparent,
+                    contentColor = if (active) colors.onSurface else colors.onSurfaceVariant,
                     border = if (active) BorderStroke(1.dp, colors.primary) else null,
                 ) {
                     Row(
@@ -605,7 +604,7 @@ private fun ShiftSlotSelector(
                         Icon(
                             imageVector = if (slot == ShiftSlot.MORNING) AppIcons.Sun else AppIcons.Moon,
                             contentDescription = null,
-                            tint = status.lowContent,
+                            tint = if (active) colors.primary else colors.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(4.dp))

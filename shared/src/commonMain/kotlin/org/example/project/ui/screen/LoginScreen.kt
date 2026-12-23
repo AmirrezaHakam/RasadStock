@@ -54,20 +54,12 @@ import org.example.project.ui.components.RasadClickableCard
 import org.example.project.ui.components.RasadSegmentedSelector
 import org.example.project.ui.components.rasadFieldColors
 
-private enum class LoginRoleTab(val label: String) {
-    SUPERVISOR("مسئول شیفت"),
-    MANAGER("مدیر شعبه"),
-}
-
 @Composable
 fun LoginScreen(
     isLoading: Boolean,
     errorMessage: String?,
-    onDemoSupervisor: () -> Unit,
     onManagerSignIn: (email: String, password: String) -> Unit,
-    onDemoManager: (() -> Unit)? = null,
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(LoginRoleTab.SUPERVISOR) }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var dismissedError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -110,131 +102,16 @@ fun LoginScreen(
                         )
                     }
 
-                    RoleTabSwitcher(
-                        selectedTab = selectedTab,
-                        enabled = !isLoading,
-                        onSelectTab = { selectedTab = it },
+                    ManagerCredentialsForm(
+                        email = email,
+                        password = password,
+                        isLoading = isLoading,
+                        onEmailChange = { email = it },
+                        onPasswordChange = { password = it },
+                        onSubmit = { onManagerSignIn(email, password) },
                     )
-
-                    when (selectedTab) {
-                        LoginRoleTab.SUPERVISOR -> {
-                            SupervisorQuickEntryCard(
-                                isCardLoading = isLoading,
-                                enabled = !isLoading,
-                                onClick = onDemoSupervisor,
-                            )
-                        }
-
-                        LoginRoleTab.MANAGER -> {
-                            ManagerCredentialsForm(
-                                email = email,
-                                password = password,
-                                isLoading = isLoading,
-                                onEmailChange = { email = it },
-                                onPasswordChange = { password = it },
-                                onSubmit = { onManagerSignIn(email, password) },
-                            )
-                        }
-                    }
-
-                    if (onDemoManager != null) {
-                        QuickDemoLoginSection(
-                            enabled = !isLoading,
-                            onDemoSupervisor = onDemoSupervisor,
-                            onDemoManager = onDemoManager,
-                        )
-                    }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun QuickDemoLoginSection(
-    enabled: Boolean,
-    onDemoSupervisor: () -> Unit,
-    onDemoManager: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val surfaces = AppThemeTokens.surfaceColors
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            HorizontalDivider(modifier = Modifier.weight(1f), color = surfaces.outline)
-            Text(
-                text = "ورود سریع برای نمایش (نسخه دمو)",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            HorizontalDivider(modifier = Modifier.weight(1f), color = surfaces.outline)
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            QuickDemoButton(
-                label = "پنل سرپرست شیفت",
-                icon = AppIcons.InventoryBox,
-                enabled = enabled,
-                onClick = onDemoSupervisor,
-                modifier = Modifier.weight(1f),
-            )
-            QuickDemoButton(
-                label = "پنل مدیر انبار",
-                icon = AppIcons.BarChart,
-                enabled = enabled,
-                onClick = onDemoManager,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun QuickDemoButton(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MaterialTheme.colorScheme
-    val surfaces = AppThemeTokens.surfaceColors
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.heightIn(min = 44.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = surfaces.tile,
-        contentColor = colors.onSurface,
-        border = BorderStroke(1.dp, surfaces.outlineStrong),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = colors.primary,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-            )
         }
     }
 }
@@ -330,21 +207,6 @@ private fun LoginErrorBanner(
             }
         }
     }
-}
-
-@Composable
-private fun RoleTabSwitcher(
-    selectedTab: LoginRoleTab,
-    enabled: Boolean,
-    onSelectTab: (LoginRoleTab) -> Unit,
-) {
-    RasadSegmentedSelector(
-        options = LoginRoleTab.entries,
-        selected = selectedTab,
-        label = { it.label },
-        onSelect = onSelectTab,
-        enabled = enabled,
-    )
 }
 
 @Composable
@@ -466,80 +328,6 @@ private fun ManagerCredentialsForm(
                 style = MaterialTheme.typography.labelLarge,
                 textAlign = TextAlign.Center,
             )
-        }
-    }
-}
-
-@Composable
-private fun SupervisorQuickEntryCard(
-    isCardLoading: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val surfaces = AppThemeTokens.surfaceColors
-    RasadClickableCard(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp),
-        containerColor = if (isCardLoading) colors.primaryContainer.copy(alpha = 0.45f) else surfaces.tile,
-        borderColor = if (isCardLoading) colors.primary else surfaces.outlineStrong,
-        contentPadding = PaddingValues(14.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = colors.primaryContainer,
-                contentColor = colors.primary,
-            ) {
-                Box(
-                    modifier = Modifier.size(44.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = AppIcons.InventoryBox,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "ورود سریع مسئول شیفت",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.onSurface,
-                )
-                Text(
-                    text = "ثبت حواله مصرفی شیفت",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
-
-            if (isCardLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = colors.primary,
-                )
-            } else {
-                Icon(
-                    imageVector = AppIcons.ChevronForward,
-                    contentDescription = null,
-                    tint = colors.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
         }
     }
 }

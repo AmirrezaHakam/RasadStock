@@ -102,6 +102,44 @@ class ShiftWorkflowTest {
     }
 
     @Test
+    fun editingDraftAfterFailedSubmitKeepsSameRequestId() = runTest {
+        val now = localShiftTime()
+        val period = ShiftSlot.atHour(now.hour)
+        val ctx = context.copy(shiftDateIso = now.date.toString(), shiftSlot = period, confirmedDuring = period)
+        val storage = MemoryStorage()
+        val repo = FakeInventoryRepository()
+        val user = FakeInventoryRepository.DEFAULT_STAFF.id
+        val seen = mutableListOf<String?>()
+        var fail = true
+        val connection = object : InventoryRepository by repo {
+            override suspend fun submitShiftDispatch(shiftLabel: String, note: String?, lines: List<DispatchDraftLine>,
+                context: ActiveShiftContext?, requestId: String?): Result<String> {
+                seen += requestId
+                return if (fail) Result.failure(Exception("offline"))
+                else repo.submitShiftDispatch(shiftLabel, note, lines, context, requestId)
+            }
+        }
+        val vm = PilotViewModel(connection, this, storage)
+        advanceUntilIdle()
+        vm.restoreShift(user, ctx.branchId, ctx.shiftDateIso, period)
+        vm.confirmShift(ctx)
+        val item = vm.uiState.value.catalog.first()
+        vm.addCustomQuantityToDraft(item, "۲")
+        vm.submitDispatch()
+        advanceUntilIdle()
+
+        vm.setDraftNote("ویرایش بعد از خطا")
+        vm.addCustomQuantityToDraft(item, "۳")
+        fail = false
+        vm.submitDispatch()
+        advanceUntilIdle()
+
+        assertEquals(2, seen.size)
+        assertNotNull(seen[0])
+        assertEquals(seen[0], seen[1])
+    }
+
+    @Test
     fun reloginWithAnEmptyDraftRequiresQuickEntry() = runTest {
         val storage = MemoryStorage()
         val repo = FakeInventoryRepository(initialUser = null)

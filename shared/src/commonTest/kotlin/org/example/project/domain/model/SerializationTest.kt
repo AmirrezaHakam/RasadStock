@@ -90,4 +90,25 @@ class SerializationTest {
         assertEquals("d1", dispatch.id)
         assertEquals("شیفت صبح", dispatch.shiftLabel)
     }
+
+    @Test
+    fun lastContextIgnoresUnknownKeysAndCorruptData() {
+        val storage = object : org.example.project.platform.DraftStorage {
+            val data = mutableMapOf<String, String>()
+            override fun read(key: String) = data[key]
+            override fun write(key: String, value: String?) {
+                if (value == null) data.remove(key) else data[key] = value
+            }
+        }
+        storage.write(
+            "rasad.shift.v1.u1.context",
+            """{"branchId":"b1","shiftDateIso":"2024-03-20","shiftSlot":"NIGHT","supervisorId":null,"supervisorName":"x","futureField":42}""",
+        )
+        val context = org.example.project.platform.ShiftRecords.lastContext(storage, "u1")
+        assertEquals("b1", context?.branchId)
+        assertEquals("x", context?.supervisorName)
+
+        storage.write("rasad.shift.v1.u2.context", "not-json")
+        assertEquals(null, org.example.project.platform.ShiftRecords.lastContext(storage, "u2"))
+    }
 }

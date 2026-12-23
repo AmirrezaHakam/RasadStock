@@ -364,7 +364,7 @@ internal fun ShiftWorkspace(
                                 Icon(
                                     imageVector = if (current.shiftSlot == ShiftSlot.MORNING) AppIcons.Sun else AppIcons.Moon,
                                     contentDescription = null,
-                                    tint = status.lowContent,
+                                    tint = colors.onSurfaceVariant,
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Text(

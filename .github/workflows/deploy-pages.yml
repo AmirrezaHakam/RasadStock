@@ -31,10 +31,6 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-          DEMO_SUPERVISOR_EMAIL: ${{ secrets.DEMO_SUPERVISOR_EMAIL }}
-          DEMO_SUPERVISOR_PASSWORD: ${{ secrets.DEMO_SUPERVISOR_PASSWORD }}
-          DEMO_MANAGER_EMAIL: ${{ secrets.DEMO_MANAGER_EMAIL }}
-          DEMO_MANAGER_PASSWORD: ${{ secrets.DEMO_MANAGER_PASSWORD }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: webApp/build/dist/js/productionExecutable

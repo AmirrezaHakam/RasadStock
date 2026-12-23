@@ -66,8 +66,6 @@ fun App(
                 LoginScreen(
                     isLoading = auth == AuthState.SigningIn,
                     errorMessage = state.errorMessage,
-                    onDemoSupervisor = viewModel::enterDemoSupervisor,
-                    onDemoManager = viewModel::enterDemoManager,
                     onManagerSignIn = viewModel::signIn,
                 )
             }

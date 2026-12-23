@@ -128,7 +128,7 @@ class PilotViewModel(
     private fun persistDraft() {
         val draft = _uiState.value.supervisorDraft
         val context = draft.context ?: return
-        val id = Uuid.random().toString()
+        val id = requestId ?: Uuid.random().toString()
         requestId = id
         runCatching {
             records?.save(ShiftDraft(context, draft.draftLines.associateBy { it.itemId },
@@ -202,10 +202,6 @@ class PilotViewModel(
             )
         }
         refreshAllFor(session)
-    }
-
-    fun signInDemoSupervisor() {
-        enterDemoSupervisor()
     }
 
     fun signIn(email: String, password: String) {

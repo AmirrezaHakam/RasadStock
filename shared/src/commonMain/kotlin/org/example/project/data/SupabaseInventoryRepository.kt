@@ -273,7 +273,7 @@ class SupabaseInventoryRepository(
         val branchId = session.activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
         if (context != null) {
             require(context.branchId == branchId)
-            val id = requireNotNull(requestId)
+            val id = requestId ?: Uuid.random().toString()
             client.postgrest.rpc("submit_shift_batch", buildJsonObject {
                 put("p_id", id)
                 put("p_branch", branchId)
@@ -586,14 +586,25 @@ class SupabaseInventoryRepository(
         fromDateIso: String,
         toDateIso: String,
     ): Result<List<ShiftItem>> = runCatching {
-        val rows = client.from("v_shift_consolidated_items").select {
-            filter {
-                eq("branch_id", branch)
-                gte("shift_date", fromDateIso)
-                lte("shift_date", toDateIso)
-            }
-            order("name", Order.ASCENDING)
-        }.decodeList<ShiftItem>()
+        val pageSize = 500L
+        val rows = mutableListOf<ShiftItem>()
+        var offset = 0L
+        while (true) {
+            val page = client.from("v_shift_consolidated_items").select {
+                filter {
+                    eq("branch_id", branch)
+                    gte("shift_date", fromDateIso)
+                    lte("shift_date", toDateIso)
+                }
+                order("shift_date", Order.ASCENDING)
+                order("shift_slot", Order.ASCENDING)
+                order("item_id", Order.ASCENDING)
+                range(offset, offset + pageSize - 1)
+            }.decodeList<ShiftItem>()
+            rows += page
+            if (page.size < pageSize) break
+            offset += pageSize
+        }
         rows.groupBy { it.itemId }.map { (itemId, group) ->
             ShiftItem(
                 itemId = itemId,

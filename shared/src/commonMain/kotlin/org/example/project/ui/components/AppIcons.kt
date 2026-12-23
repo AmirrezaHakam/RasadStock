@@ -2,6 +2,8 @@ package org.example.project.ui.components
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
@@ -154,19 +156,21 @@ object AppIcons {
         )
     }
 
-    /** Material Symbols `light_mode` — shown while the dark theme is active. */
+    /** Outlined 24×24 `light_mode` — centered hollow circle with 8 radial stroke rays. */
     val Sun: ImageVector by lazy {
-        icon(
+        outlinedIcon(
             name = "Sun",
-            pathData = "M12,7C9.24,7 7,9.24 7,12C7,14.76 9.24,17 12,17C14.76,17 17,14.76 17,12C17,9.24 14.76,7 12,7ZM12,15C10.34,15 9,13.66 9,12C9,10.34 10.34,9 12,9C13.66,9 15,10.34 15,12C15,13.66 13.66,15 12,15ZM2,13H4V11H2V13ZM20,13H22V11H20V13ZM11,2V4H13V2H11ZM11,20V22H13V20H11ZM4.93,5.64L3.51,7.05L4.93,8.46L6.34,7.05L4.93,5.64ZM19.07,18.36L17.66,16.95L16.24,18.36L17.66,19.78L19.07,18.36ZM19.07,5.64L17.66,7.05L19.07,8.46L20.49,7.05L19.07,5.64ZM4.93,18.36L3.51,19.78L4.93,21.19L6.34,19.78L4.93,18.36Z",
+            pathData = "M12,8A4,4 0 1,1 12,16A4,4 0 1,1 12,8Z" +
+                "M12,2.5V5M12,19V21.5M2.5,12H5M19,12H21.5" +
+                "M5.2,5.2L7,7M17,17L18.8,18.8M5.2,18.8L7,17M17,7L18.8,5.2",
         )
     }
 
-    /** Material Symbols `dark_mode` — shown while the light theme is active. */
+    /** Outlined 24×24 `dark_mode` — crisp hollow crescent stroke. */
     val Moon: ImageVector by lazy {
-        icon(
+        outlinedIcon(
             name = "Moon",
-            pathData = "M12,3C7.03,3 3,7.03 3,12C3,16.97 7.03,21 12,21C16.97,21 21,16.97 21,12C21,11.54 20.96,11.08 20.9,10.64C19.92,12.01 18.32,12.9 16.5,12.9C13.52,12.9 11.1,10.48 11.1,7.5C11.1,5.69 11.99,4.08 13.36,3.1C12.92,3.04 12.46,3 12,3Z",
+            pathData = "M21,12.79A9,9 0 1,1 11.21,3A7,7 0 0,0 21,12.79Z",
         )
     }
 
@@ -250,6 +254,27 @@ object AppIcons {
         addPath(
             pathData = addPathNodes(pathData),
             fill = SolidColor(Color.Black),
+        )
+    }.build()
+
+    private fun outlinedIcon(
+        name: String,
+        pathData: String,
+        strokeWidth: Float = 1.9f,
+    ): ImageVector = ImageVector.Builder(
+        name = name,
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        addPath(
+            pathData = addPathNodes(pathData),
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = strokeWidth,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
         )
     }.build()
 }

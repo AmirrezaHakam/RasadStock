@@ -5,10 +5,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 private val CONFIG_KEYS = listOf(
     "SUPABASE_URL",
     "SUPABASE_ANON_KEY",
-    "DEMO_SUPERVISOR_EMAIL",
-    "DEMO_SUPERVISOR_PASSWORD",
-    "DEMO_MANAGER_EMAIL",
-    "DEMO_MANAGER_PASSWORD",
 )
 
 val localEnvFile = rootProject.layout.projectDirectory.file(".env.local")
@@ -127,7 +123,6 @@ kotlin {
         }
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
-            implementation(libs.compose.uiTooling)
             implementation(libs.ktor.client.okhttp)
         }
         commonMain.dependencies {
