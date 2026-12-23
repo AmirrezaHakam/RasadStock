@@ -1,16 +1,17 @@
 -- Idempotent, non-destructive sync of the Velenjak catalog (126 items)
 -- Generated from docs/catalog_template.csv for branch '00000000-0000-0000-0000-000000000001'.
 -- Never DELETEs rows from items, stock_movements, or shift_dispatches.
-begin;
-
-create temporary table velenjak_catalog_sync (
+do $$
+begin
+drop table if exists pg_temp.velenjak_catalog_sync;
+create temp table pg_temp.velenjak_catalog_sync (
   sku text primary key,
   name text not null unique,
   base_unit text not null,
   category text not null
 ) on commit drop;
 
-insert into velenjak_catalog_sync (sku, name, base_unit, category)
+insert into pg_temp.velenjak_catalog_sync (sku, name, base_unit, category)
 values
   ('PKG-001', 'رپ (کاغذ مومی)', 'عدد', 'بسته‌بندی و ظروف'),
   ('PKG-002', 'بگ بیرون بر کوچک', 'عدد', 'بسته‌بندی و ظروف'),
@@ -189,4 +190,4 @@ where item.branch_id = '00000000-0000-0000-0000-000000000001'
     )
   );
 
-commit;
+end $$;
