@@ -373,4 +373,33 @@ class PilotViewModelTest {
         assertEquals(AuthState.LoggedOut, state.auth)
         assertEquals("نشست کاربری شما منقضی شد. لطفاً دوباره وارد شوید.", state.errorMessage)
     }
+
+    @Test
+    fun frequentFilterChipFiltersHighTurnoverItemsAndComposesWithSearch() = runTest {
+        val branch = FakeInventoryRepository.DEFAULT_BRANCH_ID
+        val seed = listOf(
+            CatalogItem("i-1", "شیر بادام", "مواد اولیه", "میلی‌لیتر", branchId = branch, isFrequent = true),
+            CatalogItem("i-2", "رول پرینتر", "متفرقه", "رول", branchId = branch, isFrequent = true),
+            CatalogItem("i-3", "شکر قهوه‌ای", "مواد اولیه", "عدد", branchId = branch, isFrequent = false),
+        )
+        val repo = FakeInventoryRepository(seedItems = seed)
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+
+        assertEquals(SupervisorDraftState.FREQUENT_CATEGORY_FILTER, vm.categories().first())
+        assertEquals(
+            setOf(SupervisorDraftState.FREQUENT_CATEGORY_FILTER, "مواد اولیه", "متفرقه"),
+            vm.categories().toSet(),
+        )
+
+        vm.setCategoryFilter(SupervisorDraftState.FREQUENT_CATEGORY_FILTER)
+        assertEquals(setOf("i-1", "i-2"), vm.filteredCatalog().map { it.id }.toSet())
+
+        vm.setSearchQuery("رول")
+        assertEquals(listOf("i-2"), vm.filteredCatalog().map { it.id })
+
+        vm.setSearchQuery("")
+        vm.setCategoryFilter("مواد اولیه")
+        assertEquals(setOf("i-1", "i-3"), vm.filteredCatalog().map { it.id }.toSet())
+    }
 }

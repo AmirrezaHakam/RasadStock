@@ -637,7 +637,12 @@ internal fun InventoryCategoryTags(
 ) {
     val options = listOf(null) + categories
     val chip: @Composable (String?) -> Unit = { category ->
-        CategoryFilterChip(category ?: "همه دسته‌ها", selected == category) { onSelect(category) }
+        val label = when (category) {
+            null -> "همه دسته‌ها"
+            SupervisorDraftState.FREQUENT_CATEGORY_FILTER -> "پرمصرف"
+            else -> category
+        }
+        CategoryFilterChip(label, selected == category) { onSelect(category) }
     }
     if (isWide) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

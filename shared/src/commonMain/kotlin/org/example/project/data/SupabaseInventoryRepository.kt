@@ -654,6 +654,7 @@ private data class CatalogItemRow(
     val sku: String? = null,
     @SerialName("branch_id") val branchId: String? = null,
     @SerialName("is_active") val isActive: Boolean = true,
+    @SerialName("is_frequent") val isFrequent: Boolean = false,
 ) {
     fun toDomain(presets: List<UnitPreset>): CatalogItem = CatalogItem(
         id = id,
@@ -664,6 +665,7 @@ private data class CatalogItemRow(
         sku = sku,
         branchId = branchId,
         isActive = isActive,
+        isFrequent = isFrequent,
         presets = presets,
     )
 }

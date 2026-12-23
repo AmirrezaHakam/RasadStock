@@ -11,6 +11,8 @@ import org.example.project.data.*
 import org.example.project.domain.model.*
 import org.example.project.domain.util.*
 import org.example.project.platform.*
+import org.example.project.ui.screen.resolveAuthenticatedSupervisor
+import org.example.project.ui.screen.resolveEffectiveSupervisor
 import org.example.project.ui.state.AuthState
 import org.example.project.ui.state.PilotViewModel
 
@@ -333,5 +335,37 @@ class ShiftWorkflowTest {
         val other = repo.currentSession().getOrThrow()!!.branches.first { it.id != branch }.id
         repo.setActiveBranch(other).getOrThrow()
         assertTrue(repo.shiftLists(other).getOrThrow().isEmpty())
+    }
+
+    @Test
+    fun resolveAuthenticatedSupervisorNormalizesArabicPersianAndHandlesFallback() {
+        val supervisors = listOf(
+            ShiftSupervisor("sup-1", branch, "صدرا طریقی"),
+            ShiftSupervisor("sup-2", branch, "علیرضا میرجمالی"),
+            ShiftSupervisor("sup-3", branch, "کریم کریمی"),
+        )
+        assertEquals("صدرا طریقی", resolveAuthenticatedSupervisor("صدرا طریقی", supervisors))
+        // Arabic ي (\u064A) and ك (\u0643) normalize to Persian ی (\u06CC) and ک (\u06A9)
+        assertEquals("کریم کریمی", resolveAuthenticatedSupervisor("  \u0643ر\u064Aم \u0643ر\u064Aم\u064A  ", supervisors))
+        assertNull(resolveAuthenticatedSupervisor("کاربر ناشناس", supervisors))
+        assertNull(resolveAuthenticatedSupervisor("   ", supervisors))
+        assertEquals("کاربر آزمایشی", resolveAuthenticatedSupervisor("  کاربر آزمایشی  ", emptyList()))
+    }
+
+    @Test
+    fun authenticatedSupervisorOverridesStaleLastContextName() {
+        val supervisors = listOf(
+            ShiftSupervisor("sup-1", branch, "نسرین یزدان پرست"),
+            ShiftSupervisor("sup-2", branch, "شایان جهانمنش"),
+        )
+        val staleContext = ActiveShiftContext(
+            branchId = branch,
+            shiftDateIso = date,
+            shiftSlot = ShiftSlot.MORNING,
+            supervisorId = "sup-1",
+            supervisorName = "نسرین یزدان پرست",
+        )
+        val effective = resolveEffectiveSupervisor("شایان جهانمنش", supervisors, staleContext)
+        assertEquals("sup-2" to "شایان جهانمنش", effective)
     }
 }

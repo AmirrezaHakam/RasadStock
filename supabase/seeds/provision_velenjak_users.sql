@@ -19,10 +19,10 @@ begin
   -- Editable mapping: swap placeholder emails before running in Supabase SQL Editor.
   insert into pg_temp.velenjak_users_seed (email, full_name, profile_role, membership_role)
   values
-    ('nasrin.replace-me@example.com',   'نسرین یزدان پرست', 'manager', 'admin'),
-    ('sadra.replace-me@example.com',    'صدرا طریقی',       'manager', 'admin'),
-    ('shayan.replace-me@example.com',   'شایان جهانمنش',    'staff',   'supervisor'),
-    ('alireza.replace-me@example.com',  'علیرضا میرجمالی',  'staff',   'supervisor');
+    ('nasrin@velenjak.local',   'نسرین یزدان پرست', 'manager', 'admin'),
+    ('sadra@velenjak.local',    'صدرا طریقی',       'manager', 'admin'),
+    ('shayan@velenjak.local',   'شایان جهانمنش',    'staff',   'supervisor'),
+    ('alireza@velenjak.local',  'علیرضا میرجمالی',  'staff',   'supervisor');
 
   -- Abort atomically before any writes if any Auth account is missing.
   select string_agg(s.email, ', ' order by s.email)

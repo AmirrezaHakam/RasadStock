@@ -716,6 +716,7 @@ class FakeInventoryRepository(
                 safetyStockBase = 5000.0,
                 sku = "MILK-001",
                 branchId = branchId,
+                isFrequent = true,
                 presets = listOf(
                     UnitPreset("p-milk-1", "item-milk", "۱ بطری (۱ لیتر)", 1000.0, 1),
                     UnitPreset("p-milk-2", "item-milk", "۱ کارتن (۶ عدد)", 6000.0, 2),
@@ -729,6 +730,7 @@ class FakeInventoryRepository(
                 safetyStockBase = 2000.0,
                 sku = "BEANS-001",
                 branchId = branchId,
+                isFrequent = true,
                 presets = listOf(
                     UnitPreset("p-beans-1", "item-beans", "۱ بسته (۱ کیلو)", 1000.0, 1),
                     UnitPreset("p-beans-2", "item-beans", "نصف بسته", 500.0, 2),

@@ -41,6 +41,7 @@ data class SupervisorDraftState(
 ) {
     companion object {
         val SHIFT_OPTIONS = listOf("شیفت صبح", "شیفت شب")
+        const val FREQUENT_CATEGORY_FILTER = "__FREQUENT__"
     }
 }
 

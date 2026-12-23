@@ -997,12 +997,25 @@ class PilotViewModel(
         val query = state.supervisorDraft.searchQuery.trim()
         val category = state.supervisorDraft.categoryFilter
         return state.catalog.filter { item ->
-            (category == null || item.category == category) &&
+            val matchesCategory = when (category) {
+                null -> true
+                SupervisorDraftState.FREQUENT_CATEGORY_FILTER -> item.isFrequent
+                else -> item.category == category
+            }
+            matchesCategory &&
                 (query.isBlank() || item.name.contains(query) || item.category.contains(query))
         }
     }
 
-    fun categories(): List<String> = _uiState.value.catalog.map { it.category }.distinct()
+    fun categories(): List<String> {
+        val items = _uiState.value.catalog
+        val realCategories = items.map { it.category }.distinct()
+        return if (items.any { it.isFrequent }) {
+            listOf(SupervisorDraftState.FREQUENT_CATEGORY_FILTER) + realCategories
+        } else {
+            realCategories
+        }
+    }
 
     fun filteredSummary(): List<ReorderSummaryItem> {
         val state = _uiState.value.manager

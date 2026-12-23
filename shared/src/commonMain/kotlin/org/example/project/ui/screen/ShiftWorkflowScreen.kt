@@ -54,6 +54,35 @@ import org.example.project.ui.components.rasadFieldColors
 import org.example.project.ui.state.PilotViewModel
 import org.example.project.ui.state.SupervisorDraftState
 
+internal fun normalizePersianName(raw: String): String =
+    raw.trim()
+        .replace('\u064A', '\u06CC')
+        .replace('\u0643', '\u06A9')
+
+internal fun resolveAuthenticatedSupervisor(
+    profileFullName: String,
+    supervisors: List<ShiftSupervisor>,
+): String? {
+    val trimmed = profileFullName.trim()
+    if (trimmed.isEmpty()) return null
+    if (supervisors.isEmpty()) return trimmed
+    val target = normalizePersianName(trimmed)
+    return supervisors.firstOrNull { normalizePersianName(it.fullName) == target }?.fullName
+}
+
+internal fun resolveEffectiveSupervisor(
+    profileFullName: String,
+    supervisors: List<ShiftSupervisor>,
+    lastContext: ActiveShiftContext?,
+): Pair<String?, String>? {
+    val matchedName = resolveAuthenticatedSupervisor(profileFullName, supervisors)
+    if (matchedName != null) {
+        val matchedId = supervisors.firstOrNull { it.fullName == matchedName }?.id
+        return matchedId to matchedName
+    }
+    return lastContext?.let { it.supervisorId to it.supervisorName }
+}
+
 @Composable
 internal fun ShiftWorkspace(
     session: UserSession, repository: InventoryRepository, vm: PilotViewModel,
@@ -120,8 +149,15 @@ internal fun ShiftWorkspace(
             loadError = result.isFailure
             loading = false
         }
-        val person = choices.firstOrNull { it.id == selected }
-        val canConfirm = if (substituteSelected) customName.isNotBlank() else person != null
+        val resolvedSupervisor = if (loading) null else resolveAuthenticatedSupervisor(session.profile.fullName, choices)
+        val resolvedRecord = resolvedSupervisor?.let { name -> choices.firstOrNull { it.fullName == name } }
+        val person = resolvedRecord ?: choices.firstOrNull { it.id == selected }
+        val canConfirm = when {
+            loading -> false
+            resolvedSupervisor != null -> true
+            substituteSelected -> customName.isNotBlank()
+            else -> person != null
+        }
         GateCanvas {
             val colors = MaterialTheme.colorScheme
             val surfaces = AppThemeTokens.surfaceColors
@@ -225,20 +261,58 @@ internal fun ShiftWorkspace(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 ShiftGateDateCard(now)
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
+                if (loading) {
+                    ShiftSkeleton()
+                } else if (resolvedSupervisor != null) {
+                    Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        shape = RoundedCornerShape(12.dp),
+                        color = surfaces.card,
+                        border = BorderStroke(1.dp, surfaces.outline),
                     ) {
-                        Text("نام سرشیفت", style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
-                        Text("انتخاب الزامی", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colors.primaryContainer,
+                                contentColor = colors.onPrimaryContainer,
+                                border = BorderStroke(1.dp, status.healthyBorder ?: surfaces.outline),
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(AppIcons.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Text(
+                                text = "سرشیفت: $resolvedSupervisor",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
-                    Column(
-                        modifier = Modifier.selectableGroup(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (loading) ShiftSkeleton() else {
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("نام سرشیفت", style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
+                            Text("انتخاب الزامی", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                        }
+                        Column(
+                            modifier = Modifier.selectableGroup(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             SupervisorGrid(choices, selected) { id ->
                                 selected = id
                                 substituteSelected = false
@@ -249,27 +323,27 @@ internal fun ShiftWorkspace(
                                     onRetry = { reload++ },
                                 )
                             }
+                            SupervisorChoice(
+                                name = "غیبت سرشیفت (ثبت نام جایگزین)",
+                                selected = substituteSelected,
+                                modifier = Modifier.fillMaxWidth(),
+                                substitute = true,
+                                onClick = { selected = null; substituteSelected = true },
+                            )
                         }
-                        SupervisorChoice(
-                            name = "غیبت سرشیفت (ثبت نام جایگزین)",
-                            selected = substituteSelected,
-                            modifier = Modifier.fillMaxWidth(),
-                            substitute = true,
-                            onClick = { selected = null; substituteSelected = true },
-                        )
-                    }
-                    if (substituteSelected) {
-                        OutlinedTextField(
-                            value = customName,
-                            onValueChange = { customName = it },
-                            label = { Text("نام و نام خانوادگی جایگزین") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = rasadFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        )
+                        if (substituteSelected) {
+                            OutlinedTextField(
+                                value = customName,
+                                onValueChange = { customName = it },
+                                label = { Text("نام و نام خانوادگی جایگزین") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = rasadFieldColors(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            )
+                        }
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -304,9 +378,21 @@ internal fun ShiftWorkspace(
             }
             Button(
                 onClick = {
-                    val name = if (substituteSelected) customName.trim() else person?.fullName.orEmpty()
+                    val effective = resolveEffectiveSupervisor(session.profile.fullName, choices, null)
+                    val supervisorId: String?
+                    val name: String
+                    if (resolvedSupervisor != null && effective != null) {
+                        supervisorId = effective.first
+                        name = effective.second
+                    } else if (substituteSelected) {
+                        supervisorId = null
+                        name = customName.trim()
+                    } else {
+                        supervisorId = person?.id
+                        name = person?.fullName.orEmpty()
+                    }
                     if (name.isNotBlank()) {
-                        vm.confirmShift(ActiveShiftContext(branch, date, slot, person?.id, name, period))
+                        vm.confirmShift(ActiveShiftContext(branch, date, slot, supervisorId, name, period))
                         changing = false
                     }
                 },

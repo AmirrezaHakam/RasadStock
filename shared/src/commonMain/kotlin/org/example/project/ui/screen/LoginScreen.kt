@@ -23,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,8 +49,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.example.project.theme.AppThemeTokens
 import org.example.project.ui.components.AppIcons
-import org.example.project.ui.components.RasadClickableCard
-import org.example.project.ui.components.RasadSegmentedSelector
 import org.example.project.ui.components.rasadFieldColors
 
 @Composable
@@ -102,7 +99,7 @@ fun LoginScreen(
                         )
                     }
 
-                    ManagerCredentialsForm(
+                    CredentialsForm(
                         email = email,
                         password = password,
                         isLoading = isLoading,
@@ -148,13 +145,13 @@ private fun BrandHeader() {
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "رصد انبار",
+                text = "ورود به رصد انبار",
                 style = MaterialTheme.typography.headlineMedium,
                 color = colors.onSurface,
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "سامانه پایش موجودی و ثبت حواله شیفت شعبه",
+                text = "با ایمیل و رمز عبور حساب کاربری خود وارد شوید",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -210,7 +207,7 @@ private fun LoginErrorBanner(
 }
 
 @Composable
-private fun ManagerCredentialsForm(
+private fun CredentialsForm(
     email: String,
     password: String,
     isLoading: Boolean,
@@ -238,7 +235,7 @@ private fun ManagerCredentialsForm(
                 OutlinedTextField(
                     value = email,
                     onValueChange = onEmailChange,
-                    placeholder = { Text("nasrin@rasadstock.ir", style = MaterialTheme.typography.bodyMedium) },
+                    placeholder = { Text("name@velenjak.local", style = MaterialTheme.typography.bodyMedium) },
                     singleLine = true,
                     enabled = !isLoading,
                     textStyle = MaterialTheme.typography.bodyMedium,
@@ -324,7 +321,7 @@ private fun ManagerCredentialsForm(
                 Spacer(Modifier.size(8.dp))
             }
             Text(
-                text = "ورود مدیر شعبه",
+                text = "ورود",
                 style = MaterialTheme.typography.labelLarge,
                 textAlign = TextAlign.Center,
             )

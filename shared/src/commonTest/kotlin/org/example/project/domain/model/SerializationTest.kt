@@ -111,4 +111,34 @@ class SerializationTest {
         storage.write("rasad.shift.v1.u2.context", "not-json")
         assertEquals(null, org.example.project.platform.ShiftRecords.lastContext(storage, "u2"))
     }
+
+    @Test
+    fun catalogItemDeserializesIsFrequentWithFalseDefault() {
+        val withoutFlag = json.decodeFromString(
+            CatalogItem.serializer(),
+            """
+            {
+              "id": "item-1",
+              "name": "رول پرینتر",
+              "category": "متفرقه و اداری",
+              "base_unit": "رول"
+            }
+            """.trimIndent(),
+        )
+        val withFlag = json.decodeFromString(
+            CatalogItem.serializer(),
+            """
+            {
+              "id": "item-2",
+              "name": "چای سیاه",
+              "category": "چای و دمنوش",
+              "base_unit": "گرم",
+              "is_frequent": true
+            }
+            """.trimIndent(),
+        )
+
+        assertEquals(false, withoutFlag.isFrequent)
+        assertEquals(true, withFlag.isFrequent)
+    }
 }
