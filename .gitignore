@@ -21,3 +21,8 @@ node_modules/
 .design-ref/
 .claude/settings.local.json
 stitch-work/
+
+# Environment and logs
+.env
+.env.*.local
+*.log
