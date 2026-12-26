@@ -24,24 +24,29 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -83,6 +88,8 @@ import org.example.project.domain.util.toPersianDigits
 import org.example.project.platform.csvExportSuccessMessage
 import org.example.project.platform.exportCsvFile
 import org.example.project.theme.AppThemeTokens
+import org.example.project.theme.LocalIsDarkTheme
+import org.example.project.theme.LocalToggleDarkTheme
 import org.example.project.ui.components.AppIcons
 import org.example.project.ui.components.AppTopBar
 import org.example.project.ui.components.BranchSelector
@@ -182,12 +189,16 @@ fun ManagerDashboardScreen(
     frequentItemIds: Set<String> = emptySet(),
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(0) }
+    var showAccountSheet by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    val isDarkTheme = LocalIsDarkTheme.current
+    val onToggleDarkTheme = LocalToggleDarkTheme.current
 
     val managerDisplayName = managerName.trim().ifBlank { "مدیر شعبه" }
+    val activeBranchName = branches.firstOrNull { it.id == activeBranchId }?.name ?: "شعبه ولنجک"
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -201,10 +212,8 @@ fun ManagerDashboardScreen(
                 modeSwitchLabel = if (onSwitchToDispatch != null) "ثبت حواله" else null,
                 modeSwitchEnabled = !isBranchSwitching,
                 onModeSwitch = onSwitchToDispatch,
-                onChangePassword = {
-                    onClearPasswordUpdateError()
-                    showChangePasswordDialog = true
-                },
+                onHeaderClick = { showAccountSheet = true },
+                showActionButtons = false,
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -307,6 +316,30 @@ fun ManagerDashboardScreen(
         }
     }
 
+    if (showAccountSheet) {
+        ManagerAccountSheet(
+            managerName = managerDisplayName,
+            branchName = activeBranchName,
+            isDarkTheme = isDarkTheme,
+            isRefreshing = isLoading,
+            onDismiss = { showAccountSheet = false },
+            onToggleDarkTheme = { onToggleDarkTheme?.invoke() },
+            onRefresh = {
+                showAccountSheet = false
+                onRefresh()
+            },
+            onChangePassword = {
+                showAccountSheet = false
+                onClearPasswordUpdateError()
+                showChangePasswordDialog = true
+            },
+            onLogout = {
+                showAccountSheet = false
+                onLogout()
+            },
+        )
+    }
+
     if (showChangePasswordDialog) {
         ChangePasswordDialog(
             isSubmitting = isUpdatingPassword,
@@ -326,6 +359,220 @@ fun ManagerDashboardScreen(
                 }
             },
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManagerAccountSheet(
+    managerName: String,
+    branchName: String,
+    isDarkTheme: Boolean,
+    isRefreshing: Boolean,
+    onDismiss: () -> Unit,
+    onToggleDarkTheme: () -> Unit,
+    onRefresh: () -> Unit,
+    onChangePassword: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    val statusColors = AppThemeTokens.statusColors
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = surfaces.card,
+        contentColor = colors.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Profile header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
+                    border = BorderStroke(1.dp, statusColors.healthyBorder ?: surfaces.outline),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = managerName.firstOrNull()?.toString().orEmpty(),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = managerName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "مدیر شعبه • $branchName",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            HorizontalDivider(color = surfaces.outline)
+
+            // Theme toggle row
+            Surface(
+                onClick = onToggleDarkTheme,
+                shape = RoundedCornerShape(12.dp),
+                color = surfaces.tile,
+                contentColor = colors.onSurface,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isDarkTheme) AppIcons.Sun else AppIcons.Moon,
+                        contentDescription = null,
+                        tint = if (isDarkTheme) statusColors.lowContent else colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "حالت تاریک",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = isDarkTheme,
+                        onCheckedChange = { onToggleDarkTheme() },
+                    )
+                }
+            }
+
+            // Sync / Refresh row
+            Surface(
+                onClick = onRefresh,
+                enabled = !isRefreshing,
+                shape = RoundedCornerShape(12.dp),
+                color = surfaces.tile,
+                contentColor = colors.onSurface,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Refresh,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "به‌روزرسانی اطلاعات",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = if (isRefreshing) "در حال همگام‌سازی..." else "دریافت آخرین موجودی",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            // Change Password row
+            Surface(
+                onClick = onChangePassword,
+                shape = RoundedCornerShape(12.dp),
+                color = surfaces.tile,
+                contentColor = colors.onSurface,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Lock,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "تغییر رمز عبور",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            HorizontalDivider(color = surfaces.outline)
+
+            // Logout row
+            Surface(
+                onClick = onLogout,
+                shape = RoundedCornerShape(12.dp),
+                color = statusColors.criticalContainer.copy(alpha = 0.65f),
+                contentColor = statusColors.criticalContent,
+                border = BorderStroke(1.dp, statusColors.criticalBorder ?: surfaces.outline),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Logout,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "خروج از حساب کاربری",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
     }
 }
 

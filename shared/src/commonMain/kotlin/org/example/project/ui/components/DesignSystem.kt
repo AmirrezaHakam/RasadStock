@@ -539,6 +539,8 @@ fun AppTopBar(
     modeSwitchEnabled: Boolean = true,
     onModeSwitch: (() -> Unit)? = null,
     onChangePassword: (() -> Unit)? = null,
+    onHeaderClick: (() -> Unit)? = null,
+    showActionButtons: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
@@ -566,63 +568,76 @@ fun AppTopBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f, fill = false),
-                    ) {
-                        Surface(
-                            shape = SegmentShape,
-                            color = colors.primary,
-                            contentColor = colors.onPrimary,
+                    val headerContent: @Composable () -> Unit = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(
+                                horizontal = if (onHeaderClick != null) 4.dp else 0.dp,
+                                vertical = if (onHeaderClick != null) 2.dp else 0.dp,
+                            ),
                         ) {
-                            Box(
-                                modifier = Modifier.size(36.dp),
-                                contentAlignment = Alignment.Center,
+                            Surface(
+                                shape = SegmentShape,
+                                color = colors.primary,
+                                contentColor = colors.onPrimary,
                             ) {
-                                Icon(
-                                    imageVector = AppIcons.Warehouse,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "رصد انبار",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (!roleLabel.isNullOrBlank() || isDemoMode) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                Box(
+                                    modifier = Modifier.size(36.dp),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    if (!roleLabel.isNullOrBlank()) {
-                                        Text(
-                                            text = roleLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colors.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    if (isDemoMode) {
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = statusColors.lowContainer,
-                                            contentColor = statusColors.lowContent,
-                                            border = statusColors.lowBorder?.let { BorderStroke(1.dp, it) },
-                                        ) {
+                                    Icon(
+                                        imageVector = AppIcons.Warehouse,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "رصد انبار",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (!roleLabel.isNullOrBlank() || isDemoMode) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        if (!roleLabel.isNullOrBlank()) {
                                             Text(
-                                                text = "دمو",
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.dp),
+                                                text = roleLabel,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
+                                                color = colors.onSurfaceVariant,
                                                 maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
+                                            if (onHeaderClick != null) {
+                                                Icon(
+                                                    imageVector = AppIcons.ChevronDown,
+                                                    contentDescription = "منوی حساب کاربری",
+                                                    tint = colors.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                        if (isDemoMode) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = statusColors.lowContainer,
+                                                contentColor = statusColors.lowContent,
+                                                border = statusColors.lowBorder?.let { BorderStroke(1.dp, it) },
+                                            ) {
+                                                Text(
+                                                    text = "دمو",
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.dp),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -630,11 +645,27 @@ fun AppTopBar(
                         }
                     }
 
+                    if (onHeaderClick != null) {
+                        Surface(
+                            onClick = onHeaderClick,
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.Transparent,
+                            contentColor = colors.onSurface,
+                            modifier = Modifier.weight(1f, fill = false),
+                        ) {
+                            headerContent()
+                        }
+                    } else {
+                        Box(modifier = Modifier.weight(1f, fill = false)) {
+                            headerContent()
+                        }
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        if (!isCompact && userName.isNotBlank()) {
+                        if (showActionButtons && !isCompact && userName.isNotBlank()) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -686,42 +717,44 @@ fun AppTopBar(
                             }
                         }
 
-                        if (onChangePassword != null) {
+                        if (showActionButtons) {
+                            if (onChangePassword != null) {
+                                TopBarActionButton(
+                                    icon = AppIcons.Lock,
+                                    contentDescription = "تغییر رمز عبور",
+                                    onClick = onChangePassword,
+                                    containerColor = actionContainer,
+                                    contentColor = colors.onSurface,
+                                )
+                            }
+
                             TopBarActionButton(
-                                icon = AppIcons.Lock,
-                                contentDescription = "تغییر رمز عبور",
-                                onClick = onChangePassword,
+                                icon = if (isDarkTheme) AppIcons.Sun else AppIcons.Moon,
+                                contentDescription = if (isDarkTheme) "تغییر به حالت روشن" else "تغییر به حالت تاریک",
+                                onClick = { onToggleDarkMode?.invoke() },
+                                enabled = onToggleDarkMode != null,
+                                containerColor = actionContainer,
+                                contentColor = if (isDarkTheme) statusColors.lowContent else colors.onSurface,
+                            )
+
+                            TopBarActionButton(
+                                icon = AppIcons.Refresh,
+                                contentDescription = "به‌روزرسانی",
+                                onClick = onRefresh,
+                                enabled = !isRefreshing,
                                 containerColor = actionContainer,
                                 contentColor = colors.onSurface,
                             )
+
+                            TopBarActionButton(
+                                icon = AppIcons.Logout,
+                                contentDescription = "خروج",
+                                onClick = onLogout,
+                                containerColor = statusColors.criticalContainer.copy(alpha = 0.6f),
+                                contentColor = statusColors.criticalContent,
+                                borderColor = statusColors.criticalBorder ?: colors.outlineVariant,
+                            )
                         }
-
-                        TopBarActionButton(
-                            icon = if (isDarkTheme) AppIcons.Sun else AppIcons.Moon,
-                            contentDescription = if (isDarkTheme) "تغییر به حالت روشن" else "تغییر به حالت تاریک",
-                            onClick = { onToggleDarkMode?.invoke() },
-                            enabled = onToggleDarkMode != null,
-                            containerColor = actionContainer,
-                            contentColor = if (isDarkTheme) statusColors.lowContent else colors.onSurface,
-                        )
-
-                        TopBarActionButton(
-                            icon = AppIcons.Refresh,
-                            contentDescription = "به‌روزرسانی",
-                            onClick = onRefresh,
-                            enabled = !isRefreshing,
-                            containerColor = actionContainer,
-                            contentColor = colors.onSurface,
-                        )
-
-                        TopBarActionButton(
-                            icon = AppIcons.Logout,
-                            contentDescription = "خروج",
-                            onClick = onLogout,
-                            containerColor = statusColors.criticalContainer.copy(alpha = 0.6f),
-                            contentColor = statusColors.criticalContent,
-                            borderColor = statusColors.criticalBorder ?: colors.outlineVariant,
-                        )
                     }
                 }
             }
