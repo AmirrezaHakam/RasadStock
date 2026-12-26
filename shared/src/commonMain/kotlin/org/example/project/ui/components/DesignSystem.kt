@@ -688,28 +688,38 @@ fun AppTopBar(
                         }
 
                         if (modeSwitchLabel != null && onModeSwitch != null) {
+                            val modeIcon = if (modeSwitchLabel == "پنل مدیریت") {
+                                AppIcons.BarChart
+                            } else {
+                                AppIcons.ReceiptLong
+                            }
                             Surface(
                                 onClick = onModeSwitch,
                                 enabled = modeSwitchEnabled,
-                                shape = RoundedCornerShape(999.dp),
-                                color = colors.primaryContainer.copy(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.primary.copy(
                                     alpha = if (modeSwitchEnabled) 1f else 0.5f,
                                 ),
-                                contentColor = colors.onPrimaryContainer.copy(
+                                contentColor = colors.onPrimary.copy(
                                     alpha = if (modeSwitchEnabled) 1f else 0.5f,
                                 ),
-                                border = BorderStroke(1.dp, statusColors.healthyBorder ?: colors.outlineVariant),
                             ) {
-                                Box(
+                                Row(
                                     modifier = Modifier
-                                        .heightIn(min = 36.dp)
-                                        .padding(horizontal = if (isCompact) 8.dp else 12.dp),
-                                    contentAlignment = Alignment.Center,
+                                        .heightIn(min = 38.dp)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
+                                    Icon(
+                                        imageVector = modeIcon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
                                     Text(
                                         text = modeSwitchLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         softWrap = false,
                                     )
