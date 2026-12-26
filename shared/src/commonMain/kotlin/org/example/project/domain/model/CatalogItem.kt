@@ -14,5 +14,6 @@ data class CatalogItem(
     @SerialName("branch_id") val branchId: String? = null,
     @SerialName("is_active") val isActive: Boolean = true,
     @SerialName("is_frequent") val isFrequent: Boolean = false,
+    val aliases: List<String> = emptyList(),
     val presets: List<UnitPreset> = emptyList(),
 )

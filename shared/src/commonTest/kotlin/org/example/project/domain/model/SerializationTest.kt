@@ -141,4 +141,58 @@ class SerializationTest {
         assertEquals(false, withoutFlag.isFrequent)
         assertEquals(true, withFlag.isFrequent)
     }
+
+    @Test
+    fun reorderSummaryAndCatalogSupportUncountedNullAliasesAndOpeningBalance() {
+        val uncounted = json.decodeFromString(
+            ReorderSummaryItem.serializer(),
+            """
+            {
+              "item_id": "item-u",
+              "name": "چای سبز",
+              "category": "چای",
+              "base_unit": "گرم",
+              "safety_stock_base": 100,
+              "current_stock": null,
+              "avg_daily_burn": 0,
+              "est_days_remaining": null,
+              "suggested_biweekly_order": 100,
+              "stock_status": "HEALTHY",
+              "is_counted": false
+            }
+            """.trimIndent(),
+        )
+        assertEquals(null, uncounted.currentStock)
+        assertEquals(false, uncounted.isCounted)
+        assertTrue(uncounted.isUncounted)
+
+        val itemWithAliases = json.decodeFromString(
+            CatalogItem.serializer(),
+            """
+            {
+              "id": "item-a",
+              "name": "شیر بادام",
+              "category": "مواد اولیه",
+              "base_unit": "میلی‌لیتر",
+              "aliases": ["Almond Milk", "شیر گیاهی"]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(listOf("Almond Milk", "شیر گیاهی"), itemWithAliases.aliases)
+
+        val opening = json.decodeFromString(
+            StockMovementRecord.serializer(),
+            """
+            {
+              "id": "m-open",
+              "item_id": "item-a",
+              "delta_base": 0,
+              "movement_type": "OPENING_BALANCE",
+              "reported_by": "u1"
+            }
+            """.trimIndent(),
+        )
+        assertEquals(MovementType.OPENING_BALANCE, opening.movementType)
+        assertEquals(0.0, opening.deltaBase)
+    }
 }

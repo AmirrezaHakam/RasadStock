@@ -401,24 +401,31 @@ fun RasadClickableCard(
 fun StatusBadge(
     status: StockStatus,
     modifier: Modifier = Modifier,
+    isCounted: Boolean = true,
 ) {
     val statusColors = AppThemeTokens.statusColors
-    val (container, content, borderColor) = when (status) {
-        StockStatus.CRITICAL -> Triple(
-            statusColors.criticalContainer,
-            statusColors.criticalContent,
-            statusColors.criticalBorder,
-        )
-        StockStatus.LOW -> Triple(
-            statusColors.lowContainer,
-            statusColors.lowContent,
-            statusColors.lowBorder,
-        )
-        StockStatus.HEALTHY -> Triple(
-            statusColors.healthyContainer,
-            statusColors.healthyContent,
-            statusColors.healthyBorder,
-        )
+    val surfaces = AppThemeTokens.surfaceColors
+    val colors = MaterialTheme.colorScheme
+    val (container, content, borderColor) = if (!isCounted) {
+        Triple(surfaces.tile, colors.onSurfaceVariant, surfaces.outline)
+    } else {
+        when (status) {
+            StockStatus.CRITICAL -> Triple(
+                statusColors.criticalContainer,
+                statusColors.criticalContent,
+                statusColors.criticalBorder,
+            )
+            StockStatus.LOW -> Triple(
+                statusColors.lowContainer,
+                statusColors.lowContent,
+                statusColors.lowBorder,
+            )
+            StockStatus.HEALTHY -> Triple(
+                statusColors.healthyContainer,
+                statusColors.healthyContent,
+                statusColors.healthyBorder,
+            )
+        }
     }
     Surface(
         modifier = modifier,
@@ -428,7 +435,7 @@ fun StatusBadge(
         border = borderColor?.let { BorderStroke(1.dp, it) },
     ) {
         Text(
-            text = status.toPersianLabel(),
+            text = if (isCounted) status.toPersianLabel() else "شمارش‌نشده",
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,

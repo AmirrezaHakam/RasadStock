@@ -105,4 +105,30 @@ class BulkStockTest {
         assertTrue(result.rows.all { it.error == null })
         assertFalse(result.canCommit)
     }
+
+    @Test
+    fun openingBalanceAcceptsZeroOnUncountedItemsWhileAuditRejectsUncounted() {
+        val uncountedSummary = catalog.map {
+            ReorderSummaryItem(
+                it.id, it.name, it.category, it.baseUnit, 1.0,
+                currentStock = null, avgDailyBurn = 0.0,
+                suggestedBiweeklyOrder = 0.0, stockStatus = StockStatus.HEALTHY,
+                isCounted = false,
+            )
+        }
+        val opening = parseBulkStock("C1\t۰\tناموجود\nM2\t۲۵\tشروع", catalog, uncountedSummary, MovementType.OPENING_BALANCE)
+        assertTrue(opening.canCommit)
+        assertEquals(listOf(null, null), opening.rows.map { it.currentStock })
+        assertEquals(listOf(0.0, 25.0), opening.changes.map { it.delta })
+        assertEquals(listOf(0.0, 25.0), opening.changes.map { it.newStock })
+
+        // AUDIT must not treat null (uncounted) as 0.0
+        val audit = parseBulkStock("C1\t۰", catalog, uncountedSummary, MovementType.AUDIT)
+        assertFalse(audit.canCommit)
+        assertTrue(audit.rows.single().error.orEmpty().contains("موجودی اولیه"))
+
+        // Stock count template leaves uncounted stock cells blank instead of 0.0
+        val template = buildStockCountTemplate(catalog, uncountedSummary)
+        assertTrue(template.contains("C1,Cup,عدد,,,\r\n"))
+    }
 }

@@ -137,6 +137,9 @@ fun App(
                             frequentItemIds = remember(state.catalog) {
                                 state.catalog.filter { it.isFrequent }.map { it.id }.toSet()
                             },
+                            itemAliases = remember(state.catalog) {
+                                state.catalog.associate { it.id to it.aliases }
+                            },
                             statusFilter = state.manager.statusFilter,
                             orderOverrides = state.manager.orderQuantityOverrides,
                             isLoading = state.manager.isLoading,

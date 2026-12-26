@@ -45,6 +45,13 @@ fun normalizeDigitsInText(input: String): String = buildString(input.length) {
     }
 }
 
+fun normalizeSearchText(input: String): String =
+    normalizeDigitsInText(input)
+        .trim()
+        .replace('\u064A', '\u06CC')
+        .replace('\u0643', '\u06A9')
+        .lowercase()
+
 fun toPersianDigits(input: String): String = buildString(input.length) {
     input.forEach { char ->
         append(if (char in '0'..'9') PERSIAN_ZERO + (char - '0') else char)

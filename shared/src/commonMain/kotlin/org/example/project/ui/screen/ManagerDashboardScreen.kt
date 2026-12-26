@@ -79,9 +79,11 @@ import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.MovementType
 import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.StockStatus
+import org.example.project.domain.model.toPersianLabel
 import org.example.project.domain.util.buildOrderCsv
 import org.example.project.domain.util.buildOrderTextSummary
 import org.example.project.domain.util.formatQuantity
+import org.example.project.domain.util.normalizeSearchText
 import org.example.project.domain.util.parsePositiveNumber
 import org.example.project.domain.util.stockAdjustmentQuantity
 import org.example.project.domain.util.toPersianDigits
@@ -121,22 +123,32 @@ internal fun filterManagerSummary(
     category: String?,
     trimmedQuery: String,
     frequentItemIds: Set<String>,
-): List<ReorderSummaryItem> = summary
-    .filter { item ->
-        val matchesCategory = when (category) {
-            null -> true
-            SupervisorDraftState.FREQUENT_CATEGORY_FILTER -> item.itemId in frequentItemIds
-            else -> item.category == category
+    itemAliases: Map<String, List<String>> = emptyMap(),
+): List<ReorderSummaryItem> {
+    val normalizedQuery = normalizeSearchText(trimmedQuery)
+    return summary
+        .filter { item ->
+            val matchesCategory = when (category) {
+                null -> true
+                SupervisorDraftState.FREQUENT_CATEGORY_FILTER -> item.itemId in frequentItemIds
+                else -> item.category == category
+            }
+            val matchesStatus = when (statusFilter.status) {
+                null -> true
+                else -> !item.isUncounted && item.stockStatus == statusFilter.status
+            }
+            val matchesQuery = normalizedQuery.isBlank() ||
+                normalizeSearchText(item.name).contains(normalizedQuery) ||
+                normalizeSearchText(item.category).contains(normalizedQuery) ||
+                itemAliases[item.itemId].orEmpty().any { normalizeSearchText(it).contains(normalizedQuery) }
+            matchesStatus && matchesCategory && matchesQuery
         }
-        (statusFilter.status == null || item.stockStatus == statusFilter.status) &&
-            matchesCategory &&
-            (trimmedQuery.isBlank() || item.name.contains(trimmedQuery) || item.category.contains(trimmedQuery))
-    }
-    .sortedWith(
-        compareBy<ReorderSummaryItem> { statusRank(it.stockStatus) }
-            .thenBy { it.estDaysRemaining ?: Double.MAX_VALUE }
-            .thenBy { it.name },
-    )
+        .sortedWith(
+            compareBy<ReorderSummaryItem> { if (it.isUncounted) 3 else statusRank(it.stockStatus) }
+                .thenBy { it.estDaysRemaining ?: Double.MAX_VALUE }
+                .thenBy { it.name },
+        )
+}
 
 private const val STOCK_COL_ITEM = 2.3f
 private const val STOCK_COL_STATUS = 0.9f
@@ -187,6 +199,7 @@ fun ManagerDashboardScreen(
     onUpdatePassword: (newPassword: String, confirmPassword: String, onSuccess: () -> Unit) -> Unit = { _, _, _ -> },
     onSwitchToDispatch: (() -> Unit)? = null,
     frequentItemIds: Set<String> = emptySet(),
+    itemAliases: Map<String, List<String>> = emptyMap(),
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var showAccountSheet by remember { mutableStateOf(false) }
@@ -263,6 +276,7 @@ fun ManagerDashboardScreen(
                         loadOutflow = loadOutflow,
                         summary = summary,
                         frequentItemIds = frequentItemIds,
+                        itemAliases = itemAliases,
                         statusFilter = statusFilter,
                         isLoading = isLoading,
                         isAdjusting = isAdjusting || isBranchSwitching || isLoading,
@@ -808,6 +822,7 @@ private fun StockHealthTab(
     loadOutflow: suspend (String, Int) -> Result<ItemOutflowReport>,
     summary: List<ReorderSummaryItem>,
     frequentItemIds: Set<String>,
+    itemAliases: Map<String, List<String>>,
     statusFilter: StockStatusFilter,
     isLoading: Boolean,
     isAdjusting: Boolean,
@@ -827,8 +842,8 @@ private fun StockHealthTab(
     val counts = remember(summary) { stockCounts(summary) }
     val statusColors = AppThemeTokens.statusColors
     val trimmedQuery = remember(searchQuery) { searchQuery.trim() }
-    val filtered = remember(summary, statusFilter, category, trimmedQuery, frequentItemIds) {
-        filterManagerSummary(summary, statusFilter, category, trimmedQuery, frequentItemIds)
+    val filtered = remember(summary, statusFilter, category, trimmedQuery, frequentItemIds, itemAliases) {
+        filterManagerSummary(summary, statusFilter, category, trimmedQuery, frequentItemIds, itemAliases)
     }
 
     LazyColumn(
@@ -1188,12 +1203,13 @@ private fun StockTableRow(
             }
         }
         TableCell(STOCK_COL_STATUS) {
-            StatusBadge(status = item.stockStatus)
+            StatusBadge(status = item.stockStatus, isCounted = !item.isUncounted)
         }
         TableCell(STOCK_COL_STOCK) {
             Text(
-                text = "${toPersianDigits(formatQuantity(item.currentStock))} ${item.baseUnit}",
+                text = formatStockLabel(item),
                 style = MaterialTheme.typography.bodySmall,
+                color = stockValueColor(item),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1300,7 +1316,7 @@ private fun MobileStockCard(item: ReorderSummaryItem, onChart: () -> Unit, onAdj
                     )
                 }
             }
-            StatusBadge(status = item.stockStatus)
+            StatusBadge(status = item.stockStatus, isCounted = !item.isUncounted)
         }
 
         Spacer(Modifier.height(12.dp))
@@ -1321,7 +1337,8 @@ private fun MobileStockCard(item: ReorderSummaryItem, onChart: () -> Unit, onAdj
                 ) {
                     MobileMetric(
                         label = "موجودی",
-                        value = "${toPersianDigits(formatQuantity(item.currentStock))} ${item.baseUnit}",
+                        value = formatStockLabel(item),
+                        valueColor = stockValueColor(item),
                         modifier = Modifier.weight(1f),
                     )
                     Box(Modifier.width(1.dp).height(36.dp).background(surfaces.outline))
@@ -1476,7 +1493,9 @@ private fun AdjustmentDialog(
 ) {
     var rawValue by rememberSaveable(item.itemId) { mutableStateOf("") }
     var note by rememberSaveable(item.itemId + "_note") { mutableStateOf("") }
-    var type by rememberSaveable(item.itemId + "_type") { mutableStateOf(MovementType.RESTOCK) }
+    var type by rememberSaveable(item.itemId + "_type") {
+        mutableStateOf(if (item.isUncounted) MovementType.OPENING_BALANCE else MovementType.RESTOCK)
+    }
 
     val parsed = stockAdjustmentQuantity(rawValue, type)
     val showError = rawValue.isNotBlank() && parsed == null
@@ -1500,9 +1519,9 @@ private fun AdjustmentDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 RasadSegmentedSelector(
-                    options = listOf(MovementType.RESTOCK, MovementType.AUDIT),
+                    options = listOf(MovementType.RESTOCK, MovementType.AUDIT, MovementType.OPENING_BALANCE),
                     selected = type,
-                    label = { if (it == MovementType.RESTOCK) "شارژ انبار" else "شمارش انبار" },
+                    label = { it.toPersianLabel() },
                     onSelect = { type = it },
                     enabled = !isSubmitting,
                 )
@@ -1526,10 +1545,10 @@ private fun AdjustmentDialog(
                             color = colors.onSurfaceVariant,
                         )
                         Text(
-                            text = "${toPersianDigits(formatQuantity(item.currentStock))} ${item.baseUnit}",
+                            text = formatStockLabel(item),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            color = colors.onSurface,
+                            color = stockValueColor(item),
                         )
                     }
                 }
@@ -1538,7 +1557,15 @@ private fun AdjustmentDialog(
                     OutlinedTextField(
                         value = rawValue,
                         onValueChange = { rawValue = it },
-                        label = { Text(if (type == MovementType.RESTOCK) "مقدار شارژ" else "مقدار شمارش‌شده") },
+                        label = {
+                            Text(
+                                when (type) {
+                                    MovementType.RESTOCK -> "مقدار شارژ"
+                                    MovementType.OPENING_BALANCE -> "موجودی اولیه"
+                                    else -> "مقدار شمارش‌شده"
+                                },
+                            )
+                        },
                         suffix = {
                             Text(
                                 text = item.baseUnit,
@@ -1635,7 +1662,7 @@ private fun OrderTab(
     onExportCsv: () -> Unit,
 ) {
     val rows = remember(summary, orderOverrides) { summaryWithOverrides(summary, orderOverrides) }
-    val needsRestock = remember(rows) { rows.count { it.stockStatus != StockStatus.HEALTHY } }
+    val needsRestock = remember(rows) { rows.count { !it.isUncounted && it.stockStatus != StockStatus.HEALTHY } }
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
     val statusColors = AppThemeTokens.statusColors
@@ -1859,12 +1886,13 @@ private fun OrderTableRow(
             }
         }
         TableCell(ORDER_COL_STATUS) {
-            StatusBadge(status = item.stockStatus)
+            StatusBadge(status = item.stockStatus, isCounted = !item.isUncounted)
         }
         TableCell(ORDER_COL_STOCK) {
             Text(
-                text = "${toPersianDigits(formatQuantity(item.currentStock))} ${item.baseUnit}",
+                text = formatStockLabel(item),
                 style = MaterialTheme.typography.bodySmall,
+                color = stockValueColor(item),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1926,10 +1954,14 @@ private fun MobileOrderCard(
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
     val statusColors = AppThemeTokens.statusColors
-    val accent = when (item.stockStatus) {
-        StockStatus.CRITICAL -> statusColors.criticalContent
-        StockStatus.LOW -> statusColors.lowContent
-        StockStatus.HEALTHY -> statusColors.healthyContent
+    val accent = if (item.isUncounted) {
+        surfaces.outline
+    } else {
+        when (item.stockStatus) {
+            StockStatus.CRITICAL -> statusColors.criticalContent
+            StockStatus.LOW -> statusColors.lowContent
+            StockStatus.HEALTHY -> statusColors.healthyContent
+        }
     }
     val invalidOverride = override.isNotBlank() && parsePositiveNumber(override) == null
 
@@ -1978,7 +2010,7 @@ private fun MobileOrderCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    StatusBadge(status = item.stockStatus)
+                    StatusBadge(status = item.stockStatus, isCounted = !item.isUncounted)
                 }
 
                 FlowRow(
@@ -1996,10 +2028,10 @@ private fun MobileOrderCard(
                             color = colors.onSurfaceVariant,
                         )
                         Text(
-                            text = "${toPersianDigits(formatQuantity(item.currentStock))} ${item.baseUnit}",
+                            text = formatStockLabel(item),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
-                            color = colors.onSurface,
+                            color = stockValueColor(item),
                             maxLines = 1,
                         )
                     }
@@ -2125,20 +2157,42 @@ private fun ResetOrderButton(enabled: Boolean, onReset: () -> Unit) {
 // Shared helpers
 // ---------------------------------------------------------------------------------------------
 
+private fun formatStockLabel(item: ReorderSummaryItem): String {
+    val stock = item.currentStock
+    return when {
+        item.isUncounted || stock == null -> "شمارش‌نشده"
+        stock == 0.0 -> "ناموجود (۰ ${item.baseUnit})"
+        else -> "${toPersianDigits(formatQuantity(stock))} ${item.baseUnit}"
+    }
+}
+
+@Composable
+private fun stockValueColor(item: ReorderSummaryItem): Color {
+    val stock = item.currentStock
+    return when {
+        item.isUncounted || stock == null -> MaterialTheme.colorScheme.onSurfaceVariant
+        stock <= 0.0 -> AppThemeTokens.statusColors.criticalContent
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+}
+
 private fun summaryWithOverrides(
     summary: List<ReorderSummaryItem>,
     overrides: Map<String, String>,
 ): List<ReorderSummaryItem> {
-    return summary.sortedWith(compareBy<ReorderSummaryItem> { statusRank(it.stockStatus) }.thenBy { it.name }).map { item ->
+    return summary.sortedWith(
+        compareBy<ReorderSummaryItem> { if (it.isUncounted) 3 else statusRank(it.stockStatus) }.thenBy { it.name },
+    ).map { item ->
         val parsed = parsePositiveNumber(overrides[item.itemId].orEmpty())
         if (parsed == null) item else item.copy(suggestedBiweeklyOrder = parsed)
     }
 }
 
 private fun stockCounts(items: List<ReorderSummaryItem>): Triple<Int, Int, Int> {
-    val critical = items.count { it.stockStatus == StockStatus.CRITICAL }
-    val low = items.count { it.stockStatus == StockStatus.LOW }
-    val healthy = items.count { it.stockStatus == StockStatus.HEALTHY }
+    val counted = items.filterNot { it.isUncounted }
+    val critical = counted.count { it.stockStatus == StockStatus.CRITICAL }
+    val low = counted.count { it.stockStatus == StockStatus.LOW }
+    val healthy = counted.count { it.stockStatus == StockStatus.HEALTHY }
     return Triple(critical, low, healthy)
 }
 

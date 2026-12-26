@@ -491,9 +491,14 @@ class SupabaseInventoryRepository(
         type: MovementType,
         adjustments: List<StockAdjustment>,
     ): Result<Unit> = runCatching {
-        require(type == MovementType.AUDIT || type == MovementType.RESTOCK)
+        require(type == MovementType.AUDIT || type == MovementType.RESTOCK || type == MovementType.OPENING_BALANCE)
         require(adjustments.isNotEmpty() && adjustments.all {
-            it.delta.isFinite() && it.delta != 0.0 && (type == MovementType.AUDIT || it.delta > 0.0)
+            it.delta.isFinite() && when (type) {
+                MovementType.AUDIT -> it.delta != 0.0
+                MovementType.RESTOCK -> it.delta > 0.0
+                MovementType.OPENING_BALANCE -> it.delta >= 0.0
+                MovementType.WITHDRAWAL -> false
+            }
         }) { "مقدار تعدیل معتبر نیست." }
         val session = requireAdminSession()
         require(session.activeBranchId == branchId) { "شعبه فعال تغییر کرده است." }
@@ -678,6 +683,7 @@ private data class CatalogItemRow(
     @SerialName("branch_id") val branchId: String? = null,
     @SerialName("is_active") val isActive: Boolean = true,
     @SerialName("is_frequent") val isFrequent: Boolean = false,
+    val aliases: List<String> = emptyList(),
 ) {
     fun toDomain(presets: List<UnitPreset>): CatalogItem = CatalogItem(
         id = id,
@@ -689,6 +695,7 @@ private data class CatalogItemRow(
         branchId = branchId,
         isActive = isActive,
         isFrequent = isFrequent,
+        aliases = aliases,
         presets = presets,
     )
 }

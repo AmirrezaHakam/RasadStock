@@ -26,7 +26,7 @@ fun buildOrderCsv(rows: List<ReorderSummaryItem>): String = buildString {
                 escapeCsv(row.name),
                 escapeCsv(row.category),
                 escapeCsv(row.baseUnit),
-                formatQuantity(row.currentStock),
+                if (row.isUncounted) "شمارش‌نشده" else formatQuantity(row.currentStock!!),
                 formatQuantity(row.avgDailyBurn),
                 row.estDaysRemaining?.let { formatQuantity(it) } ?: "",
                 formatQuantity(row.suggestedBiweeklyOrder),
@@ -45,11 +45,13 @@ fun buildOrderTextSummary(rows: List<ReorderSummaryItem>, title: String = "سف�
     }
     rows.forEachIndexed { index, row ->
         val days = row.estDaysRemaining?.let { formatQuantity(it) } ?: "-"
-        append("${index + 1}. ${row.name} | موجودی: ${formatQuantity(row.currentStock)} ${row.baseUnit}")
+        val stockText = if (row.isUncounted) "شمارش‌نشده" else "${formatQuantity(row.currentStock!!)} ${row.baseUnit}"
+        append("${index + 1}. ${row.name} | موجودی: $stockText")
         append(" | مصرف روزانه: ${formatQuantity(row.avgDailyBurn)}")
         append(" | روز باقی‌مانده: $days")
         append(" | پیشنهاد سفارش: ${formatQuantity(row.suggestedBiweeklyOrder)} ${row.baseUnit}")
-        append(" | وضعیت: ${row.stockStatus.toPersianLabel()}")
+        val statusText = if (row.isUncounted) "شمارش‌نشده" else row.stockStatus.toPersianLabel()
+        append(" | وضعیت: $statusText")
         if (index < rows.lastIndex) appendLine()
     }
 }

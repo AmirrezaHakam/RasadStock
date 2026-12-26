@@ -32,6 +32,7 @@ class FakeInventoryRepository(
     initialUser: UserProfile? = DEFAULT_STAFF,
     private val nowIso: () -> String = { kotlin.time.Clock.System.now().toString() },
     seedDemoHistory: Boolean = false,
+    private val startUncounted: Boolean = false,
 ) : InventoryRepository {
 
     private val branches = listOf(
@@ -483,20 +484,24 @@ class FakeInventoryRepository(
     override suspend fun getReorderSummary(): Result<List<ReorderSummaryItem>> = runCatching {
         val branchId = requireBranchId()
         items.filter { it.branchId == branchId }.map { item ->
-            val currentStock = movements
-                .filter { it.itemId == item.id && it.branchId == branchId }
-                .sumOf { it.deltaBase }
-                .let { item.safetyStockBase * 2 + it }
-            val avgDailyBurn = movements
-                .filter {
-                    it.itemId == item.id &&
-                        it.branchId == branchId &&
-                        it.movementType == MovementType.WITHDRAWAL
-                }
+            val itemMovements = movements.filter { it.itemId == item.id && it.branchId == branchId }
+            val isCounted = !startUncounted || itemMovements.isNotEmpty()
+            val currentStock: Double? = when {
+                !isCounted -> null
+                startUncounted -> itemMovements.sumOf { it.deltaBase }
+                else -> item.safetyStockBase * 2 + itemMovements.sumOf { it.deltaBase }
+            }
+            val avgDailyBurn = itemMovements
+                .filter { it.movementType == MovementType.WITHDRAWAL }
                 .sumOf { abs(it.deltaBase) } / 14.0
-            val estDaysRemaining = if (avgDailyBurn > 0) currentStock / avgDailyBurn else null
-            val suggested = ((avgDailyBurn * 14.0) + item.safetyStockBase - currentStock).coerceAtLeast(0.0)
+            val estDaysRemaining = if (currentStock != null && avgDailyBurn > 0) {
+                currentStock.coerceAtLeast(0.0) / avgDailyBurn
+            } else {
+                null
+            }
+            val suggested = ((avgDailyBurn * 14.0) + item.safetyStockBase - (currentStock ?: 0.0)).coerceAtLeast(0.0)
             val status = when {
+                !isCounted -> StockStatus.HEALTHY
                 estDaysRemaining != null && estDaysRemaining < 5 -> StockStatus.CRITICAL
                 estDaysRemaining != null && estDaysRemaining <= 10 -> StockStatus.LOW
                 else -> StockStatus.HEALTHY
@@ -513,6 +518,7 @@ class FakeInventoryRepository(
                 suggestedBiweeklyOrder = suggested,
                 stockStatus = status,
                 branchId = branchId,
+                isCounted = isCounted,
             )
         }
     }
@@ -561,9 +567,14 @@ class FakeInventoryRepository(
         type: MovementType,
         adjustments: List<StockAdjustment>,
     ): Result<Unit> = runCatching {
-        require(type == MovementType.AUDIT || type == MovementType.RESTOCK)
+        require(type == MovementType.AUDIT || type == MovementType.RESTOCK || type == MovementType.OPENING_BALANCE)
         require(adjustments.isNotEmpty() && adjustments.all {
-            it.delta.isFinite() && it.delta != 0.0 && (type == MovementType.AUDIT || it.delta > 0.0)
+            it.delta.isFinite() && when (type) {
+                MovementType.AUDIT -> it.delta != 0.0
+                MovementType.RESTOCK -> it.delta > 0.0
+                MovementType.OPENING_BALANCE -> it.delta >= 0.0
+                MovementType.WITHDRAWAL -> false
+            }
         }) { "مقدار تعدیل معتبر نیست." }
         val session = currentSession().getOrThrow() ?: error("Authentication required")
         require(session.isAdmin) { "این عملیات فقط برای مدیر شعبه مجاز است." }

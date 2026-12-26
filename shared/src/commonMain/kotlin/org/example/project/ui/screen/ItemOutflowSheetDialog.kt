@@ -184,10 +184,12 @@ private fun OutflowDetails(item: ReorderSummaryItem, report: ItemOutflowReport) 
     val status = AppThemeTokens.statusColors
     fun amount(value: Double) = "${quantity(value)} ${item.baseUnit}"
     val peak = report.peakPoint
-    val currentStockColor = when (item.stockStatus) {
-        StockStatus.CRITICAL -> status.criticalContent
-        StockStatus.LOW -> status.lowContent
-        StockStatus.HEALTHY -> colors.onSurface
+    val currentStockColor = when {
+        item.isUncounted || item.currentStock == null -> colors.onSurfaceVariant
+        item.currentStock <= 0.0 -> status.criticalContent
+        item.stockStatus == StockStatus.CRITICAL -> status.criticalContent
+        item.stockStatus == StockStatus.LOW -> status.lowContent
+        else -> colors.onSurface
     }
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -201,9 +203,14 @@ private fun OutflowDetails(item: ReorderSummaryItem, report: ItemOutflowReport) 
             modifier = Modifier.weight(1f),
         )
         val daysRemaining = item.estDaysRemaining?.let { "${quantity(it)} روز" } ?: "— روز"
+        val currentStockValue = when {
+            item.isUncounted || item.currentStock == null -> "شمارش‌نشده"
+            item.currentStock == 0.0 -> "ناموجود (۰ ${item.baseUnit}) • $daysRemaining"
+            else -> "${amount(item.currentStock)} • $daysRemaining"
+        }
         OutflowMetricTile(
             label = "موجودی فعلی",
-            value = "${amount(item.currentStock)} • $daysRemaining",
+            value = currentStockValue,
             modifier = Modifier.weight(1f),
             valueColor = currentStockColor,
         )

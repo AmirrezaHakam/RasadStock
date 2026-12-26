@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.example.project.domain.model.MovementType
+import org.example.project.domain.model.toPersianLabel
 import org.example.project.domain.util.BulkStockRow
 import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.util.toPersianDigits
@@ -83,15 +84,25 @@ private fun BulkStockControls(state: BulkStockState, isAdjusting: Boolean, actio
                 color = colors.onSurface,
             )
             RasadSegmentedSelector(
-                options = listOf(MovementType.AUDIT, MovementType.RESTOCK),
+                options = listOf(MovementType.AUDIT, MovementType.RESTOCK, MovementType.OPENING_BALANCE),
                 selected = state.type,
-                label = { if (it == MovementType.AUDIT) "شمارش انبار" else "شارژ گروهی" },
+                label = {
+                    when (it) {
+                        MovementType.AUDIT -> "شمارش انبار"
+                        MovementType.RESTOCK -> "شارژ گروهی"
+                        MovementType.OPENING_BALANCE -> "موجودی اولیه"
+                        MovementType.WITHDRAWAL -> it.toPersianLabel()
+                    }
+                },
                 onSelect = { if (enabled) actions.edit(state.text, it) },
                 enabled = enabled,
             )
             Text(
-                if (state.type == MovementType.AUDIT) "مقدار شمارش‌شده، موجودی نهایی کالا است."
-                else "مقدار واردشده به موجودی فعلی اضافه می‌شود.",
+                when (state.type) {
+                    MovementType.AUDIT -> "مقدار شمارش‌شده، موجودی نهایی کالا است."
+                    MovementType.OPENING_BALANCE -> "مقدار واردشده به‌عنوان موجودی اولیه ثبت می‌شود (مقدار ۰ برای کالای ناموجود مجاز است)."
+                    else -> "مقدار واردشده به موجودی فعلی اضافه می‌شود."
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
             )
@@ -349,8 +360,9 @@ private fun BulkStockPreviewRow(row: BulkStockRow) {
                 )
             } else {
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (row.currentStock != null && row.newStock != null && delta != null) {
+                    if (row.newStock != null && delta != null) {
                         val deltaText = when {
+                            row.currentStock == null -> "موجودی اولیه: \u2066${amount(delta)}\u2069"
                             delta > 0 -> "\u2066+${amount(delta)}\u2069"
                             delta < 0 -> "\u2066${amount(delta)}\u2069"
                             else -> "بدون تغییر"

@@ -151,7 +151,7 @@ class PilotViewModelTest {
         val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
         val vm = PilotViewModel(repo, this)
         advanceUntilIdle()
-        fun stock() = vm.uiState.value.manager.reorderSummary.single { it.itemId == "item-milk" }.currentStock
+        fun stock() = assertNotNull(vm.uiState.value.manager.reorderSummary.single { it.itemId == "item-milk" }.currentStock)
 
         val expectedSurplus = stock() + 10.0
         vm.submitAdjustment("item-milk", expectedSurplus.toString(), MovementType.AUDIT, null)
@@ -174,7 +174,7 @@ class PilotViewModelTest {
         val vm = PilotViewModel(repo, this)
         advanceUntilIdle()
         val item = repo.getAdminCatalog().getOrThrow().first { it.id == "item-milk" }
-        val original = vm.uiState.value.manager.reorderSummary.single { it.itemId == item.id }.currentStock
+        val original = assertNotNull(vm.uiState.value.manager.reorderSummary.single { it.itemId == item.id }.currentStock)
         vm.editBulkStock("name\tquantity\t note\n${item.name}\t۰\tشمارش", MovementType.AUDIT)
         vm.previewBulkStock()
         advanceUntilIdle()
@@ -194,7 +194,7 @@ class PilotViewModelTest {
         val vm = PilotViewModel(repo, this)
         advanceUntilIdle()
         val item = repo.getAdminCatalog().getOrThrow().first { it.id == "item-milk" }
-        val original = repo.getReorderSummary().getOrThrow().single { it.itemId == item.id }.currentStock
+        val original = assertNotNull(repo.getReorderSummary().getOrThrow().single { it.itemId == item.id }.currentStock)
         vm.editBulkStock("name\tquantity\n${item.name}\t۰", MovementType.AUDIT)
         vm.previewBulkStock()
         advanceUntilIdle()
@@ -214,7 +214,7 @@ class PilotViewModelTest {
         val vm = PilotViewModel(repo, this)
         advanceUntilIdle()
 
-        val before = vm.uiState.value.manager.reorderSummary.first { it.itemId == "item-milk" }.currentStock
+        val before = assertNotNull(vm.uiState.value.manager.reorderSummary.first { it.itemId == "item-milk" }.currentStock)
         vm.submitAdjustment("item-milk", "1000", MovementType.RESTOCK, "خرید")
         advanceUntilIdle()
 
@@ -437,6 +437,88 @@ class PilotViewModelTest {
         assertEquals(
             listOf("i-2"),
             filterManagerSummary(summary, StockStatusFilter.ALL, SupervisorDraftState.FREQUENT_CATEGORY_FILTER, "رول", frequentIds).map { it.itemId },
+        )
+    }
+
+    @Test
+    fun aliasSearchMatchesOnShiftDispatchAndManagerDashboardWithNormalization() = runTest {
+        val branch = FakeInventoryRepository.DEFAULT_BRANCH_ID
+        val seed = listOf(
+            CatalogItem(
+                id = "i-1",
+                name = "شیر بادام",
+                category = "مواد اولیه",
+                baseUnit = "میلی‌لیتر",
+                branchId = branch,
+                aliases = listOf("Almond Milk", "شیر گیاهي"),
+            ),
+            CatalogItem(
+                id = "i-2",
+                name = "لیوان گرم ۴۲۰",
+                category = "لیوان",
+                baseUnit = "عدد",
+                branchId = branch,
+                aliases = listOf("Hot Cup 16oz", "ليوان بزرگ"),
+            ),
+        )
+        val repo = FakeInventoryRepository(seedItems = seed)
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+
+        // Case-insensitive Latin alias on shift dispatch
+        vm.setSearchQuery("almond")
+        assertEquals(listOf("i-1"), vm.filteredCatalog().map { it.id })
+
+        // Arabic-to-Persian character normalization (ي -> ی) on shift dispatch
+        vm.setSearchQuery("شیر گیاهی")
+        assertEquals(listOf("i-1"), vm.filteredCatalog().map { it.id })
+
+        // Manager dashboard alias search
+        val summary = listOf(
+            ReorderSummaryItem("i-1", "شیر بادام", "مواد اولیه", "میلی‌لیتر", 10.0, 20.0, 1.0, 20.0, 0.0, StockStatus.HEALTHY),
+            ReorderSummaryItem("i-2", "لیوان گرم ۴۲۰", "لیوان", "عدد", 10.0, 0.0, 1.0, 0.0, 24.0, StockStatus.CRITICAL),
+        )
+        val aliasesByItem = seed.associate { it.id to it.aliases }
+        assertEquals(
+            listOf("i-2"),
+            filterManagerSummary(summary, StockStatusFilter.ALL, null, "16oz", emptySet(), aliasesByItem).map { it.itemId },
+        )
+        assertEquals(
+            listOf("i-2"),
+            filterManagerSummary(summary, StockStatusFilter.ALL, null, "لیوان بزرگ", emptySet(), aliasesByItem).map { it.itemId },
+        )
+    }
+
+    @Test
+    fun uncountedItemsAreDistinguishedFromZeroAndExcludedFromCriticalAlerts() = runTest {
+        val repo = FakeInventoryRepository(
+            initialUser = FakeInventoryRepository.DEFAULT_MANAGER,
+            startUncounted = true,
+        )
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+
+        // Initially all items are uncounted -> 0 critical, 0 low, 0 healthy
+        assertEquals(Triple(0, 0, 0), vm.stockCounts())
+        assertTrue(vm.uiState.value.manager.reorderSummary.all { it.currentStock == null && !it.isCounted })
+
+        // Submitting OPENING_BALANCE = 0 marks the item counted with 0.0 stock
+        vm.submitAdjustment("item-milk", "۰", MovementType.OPENING_BALANCE, "موجودی اولیه")
+        advanceUntilIdle()
+
+        val milk = vm.uiState.value.manager.reorderSummary.single { it.itemId == "item-milk" }
+        assertEquals(0.0, milk.currentStock)
+        assertEquals(true, milk.isCounted)
+        assertEquals(Triple(0, 0, 1), vm.stockCounts())
+
+        // Even if a summary row has stockStatus=CRITICAL, uncounted items must not appear under CRITICAL filter
+        val mixed = listOf(
+            ReorderSummaryItem("u-1", "شمارش‌نشده", "عمومی", "عدد", 5.0, null, 2.0, 0.0, 33.0, StockStatus.CRITICAL, isCounted = false),
+            ReorderSummaryItem("z-1", "ناموجود", "عمومی", "عدد", 5.0, 0.0, 2.0, 0.0, 33.0, StockStatus.CRITICAL, isCounted = true),
+        )
+        assertEquals(
+            listOf("z-1"),
+            filterManagerSummary(mixed, StockStatusFilter.CRITICAL, null, "", emptySet()).map { it.itemId },
         )
     }
 

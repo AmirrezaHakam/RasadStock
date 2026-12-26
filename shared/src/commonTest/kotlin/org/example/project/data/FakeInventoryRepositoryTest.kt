@@ -102,7 +102,7 @@ class FakeInventoryRepositoryTest {
     fun dispatchSubmissionCreatesImmutableNegativeMovementsAndLowersStock() = runTest {
         val repo = FakeInventoryRepository()
 
-        val before = repo.getReorderSummary().getOrThrow().first { it.itemId == "item-milk" }.currentStock
+        val before = assertNotNull(repo.getReorderSummary().getOrThrow().first { it.itemId == "item-milk" }.currentStock)
         val dispatchId = repo.submitShiftDispatch(
             shiftLabel = "شیفت صبح",
             note = "ارسال به بار",
@@ -148,7 +148,7 @@ class FakeInventoryRepositoryTest {
     @Test
     fun managerAdjustmentsUpdateStock() = runTest {
         val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
-        val before = repo.getReorderSummary().getOrThrow().first { it.itemId == "item-beans" }.currentStock
+        val before = assertNotNull(repo.getReorderSummary().getOrThrow().first { it.itemId == "item-beans" }.currentStock)
 
         val restock = repo.recordManagerAdjustment("item-beans", 1500.0, MovementType.RESTOCK, "خرید")
         val audit = repo.recordManagerAdjustment("item-beans", -200.0, MovementType.AUDIT, "شمارش")
@@ -166,6 +166,31 @@ class FakeInventoryRepositoryTest {
         assertTrue(repo.recordManagerAdjustment("item-beans", 100.0, MovementType.WITHDRAWAL, null).isFailure)
         assertTrue(repo.recordManagerAdjustment("item-beans", -100.0, MovementType.RESTOCK, null).isFailure)
         assertTrue(repo.recordManagerAdjustment("item-beans", 0.0, MovementType.AUDIT, null).isFailure)
+        assertTrue(repo.recordManagerAdjustment("item-beans", -1.0, MovementType.OPENING_BALANCE, null).isFailure)
+    }
+
+    @Test
+    fun uncountedItemsStartNullAndOpeningBalanceAcceptsZeroOrPositive() = runTest {
+        val repo = FakeInventoryRepository(
+            initialUser = FakeInventoryRepository.DEFAULT_MANAGER,
+            startUncounted = true,
+        )
+        val initialMilk = repo.getReorderSummary().getOrThrow().first { it.itemId == "item-milk" }
+        assertEquals(null, initialMilk.currentStock)
+        assertEquals(false, initialMilk.isCounted)
+        assertTrue(initialMilk.isUncounted)
+
+        val zeroOpening = repo.recordManagerAdjustment("item-milk", 0.0, MovementType.OPENING_BALANCE, "موجودی اولیه صفر")
+        assertTrue(zeroOpening.isSuccess)
+        val countedZero = repo.getReorderSummary().getOrThrow().first { it.itemId == "item-milk" }
+        assertEquals(0.0, countedZero.currentStock)
+        assertEquals(true, countedZero.isCounted)
+
+        val positiveOpening = repo.recordManagerAdjustment("item-beans", 2500.0, MovementType.OPENING_BALANCE, "موجودی اولیه")
+        assertTrue(positiveOpening.isSuccess)
+        val countedBeans = repo.getReorderSummary().getOrThrow().first { it.itemId == "item-beans" }
+        assertEquals(2500.0, countedBeans.currentStock)
+        assertEquals(true, countedBeans.isCounted)
     }
 
     @Test

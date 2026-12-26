@@ -33,6 +33,7 @@ import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.model.UserSession
 import org.example.project.domain.util.formatQuantity
+import org.example.project.domain.util.normalizeSearchText
 import org.example.project.domain.util.parseCatalogImport
 import org.example.project.domain.util.parseNonNegativeNumber
 import org.example.project.domain.util.parsePositiveNumber
@@ -655,15 +656,24 @@ class PilotViewModel(
             return
         }
         commitStockAdjustments { branch ->
-            val delta = if (type == MovementType.AUDIT) {
-                val current = repository.getReorderSummary().getOrThrow().firstOrNull { it.itemId == itemId }
-                    ?: error("موجودی فعلی کالا در دسترس نیست.")
-                quantity - current.currentStock
-            } else quantity
-            if (delta == 0.0) return@commitStockAdjustments "موجودی تغییر نکرده است"
+            val delta = when (type) {
+                MovementType.AUDIT -> {
+                    val current = repository.getReorderSummary().getOrThrow().firstOrNull { it.itemId == itemId }
+                        ?: error("موجودی فعلی کالا در دسترس نیست.")
+                    val currentStock = current.takeIf { !it.isUncounted }?.currentStock
+                        ?: error("این کالا هنوز شمارش نشده است؛ ابتدا موجودی اولیه ثبت کنید.")
+                    quantity - currentStock
+                }
+                MovementType.RESTOCK, MovementType.OPENING_BALANCE -> quantity
+                MovementType.WITHDRAWAL -> error("نوع تعدیل معتبر نیست.")
+            }
+            if (type != MovementType.OPENING_BALANCE && delta == 0.0) {
+                return@commitStockAdjustments "موجودی تغییر نکرده است"
+            }
             val adjustment = StockAdjustment(Uuid.random().toString(), itemId, delta, note?.trim()?.ifBlank { null })
             repository.recordManagerAdjustments(branch, type, listOf(adjustment)).getOrThrow()
-            "تعدیل موجودی با موفقیت ثبت شد."
+            if (type == MovementType.OPENING_BALANCE) "موجودی اولیه با موفقیت ثبت شد."
+            else "تعدیل موجودی با موفقیت ثبت شد."
         }
     }
 
@@ -1062,7 +1072,7 @@ class PilotViewModel(
 
     fun filteredCatalog(): List<CatalogItem> {
         val state = _uiState.value
-        val query = state.supervisorDraft.searchQuery.trim()
+        val query = normalizeSearchText(state.supervisorDraft.searchQuery)
         val category = state.supervisorDraft.categoryFilter
         return state.catalog.filter { item ->
             val matchesCategory = when (category) {
@@ -1070,8 +1080,12 @@ class PilotViewModel(
                 SupervisorDraftState.FREQUENT_CATEGORY_FILTER -> item.isFrequent
                 else -> item.category == category
             }
-            matchesCategory &&
-                (query.isBlank() || item.name.contains(query) || item.category.contains(query))
+            val matchesQuery = query.isBlank() ||
+                normalizeSearchText(item.name).contains(query) ||
+                normalizeSearchText(item.category).contains(query) ||
+                item.sku?.let { normalizeSearchText(it).contains(query) } == true ||
+                item.aliases.any { normalizeSearchText(it).contains(query) }
+            matchesCategory && matchesQuery
         }
     }
 
@@ -1089,20 +1103,25 @@ class PilotViewModel(
         val state = _uiState.value.manager
         val filtered = when (state.statusFilter.status) {
             null -> state.reorderSummary
-            else -> state.reorderSummary.filter { it.stockStatus == state.statusFilter.status }
+            StockStatus.CRITICAL, StockStatus.LOW -> state.reorderSummary.filter {
+                !it.isUncounted && it.stockStatus == state.statusFilter.status
+            }
+            StockStatus.HEALTHY -> state.reorderSummary.filter {
+                !it.isUncounted && it.stockStatus == StockStatus.HEALTHY
+            }
         }
         return filtered.sortedWith(
-            compareBy<ReorderSummaryItem> { statusRank(it.stockStatus) }
+            compareBy<ReorderSummaryItem> { if (it.isUncounted) 3 else statusRank(it.stockStatus) }
                 .thenBy { it.estDaysRemaining ?: Double.MAX_VALUE }
                 .thenBy { it.name },
         )
     }
 
     fun stockCounts(): Triple<Int, Int, Int> {
-        val items = _uiState.value.manager.reorderSummary
-        val critical = items.count { it.stockStatus == StockStatus.CRITICAL }
-        val low = items.count { it.stockStatus == StockStatus.LOW }
-        val healthy = items.count { it.stockStatus == StockStatus.HEALTHY }
+        val counted = _uiState.value.manager.reorderSummary.filterNot { it.isUncounted }
+        val critical = counted.count { it.stockStatus == StockStatus.CRITICAL }
+        val low = counted.count { it.stockStatus == StockStatus.LOW }
+        val healthy = counted.count { it.stockStatus == StockStatus.HEALTHY }
         return Triple(critical, low, healthy)
     }
 

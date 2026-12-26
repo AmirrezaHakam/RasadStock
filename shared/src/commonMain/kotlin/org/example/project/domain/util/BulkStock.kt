@@ -22,13 +22,20 @@ data class BulkStockRow(
     val error: String?,
 )
 
-data class BulkStockPreview(val rows: List<BulkStockRow>) {
-    val changes = rows.filter { it.error == null && it.delta != null && it.delta != 0.0 }
+data class BulkStockPreview(
+    val rows: List<BulkStockRow>,
+    val type: MovementType = MovementType.AUDIT,
+) {
+    val changes = rows.filter {
+        it.error == null && it.delta != null && (
+            it.delta != 0.0 || type == MovementType.OPENING_BALANCE
+        )
+    }
     val canCommit = changes.isNotEmpty() && rows.none { it.error != null }
 }
 
 fun stockAdjustmentQuantity(text: String, type: MovementType): Double? = when (type) {
-    MovementType.AUDIT -> parseNonNegativeNumber(text)
+    MovementType.AUDIT, MovementType.OPENING_BALANCE -> parseNonNegativeNumber(text)
     MovementType.RESTOCK -> parsePositiveNumber(text)
     MovementType.WITHDRAWAL -> null
 }
@@ -73,7 +80,8 @@ fun parseBulkStock(
         val normalizedSku = normalizeDigitsInText(sku)
         val matches = bySku[normalizedSku] ?: byFoldedSku[normalizedSku.lowercase()] ?: byName[name.lowercase()].orEmpty()
         val item = matches.singleOrNull()
-        val current = item?.let { balances[it.id]?.currentStock }
+        val summaryRow = item?.let { balances[it.id] }
+        val current = summaryRow?.takeIf { !it.isUncounted }?.currentStock
         val rawQuantity = cell(quantityColumn)
         // Exported templates may carry forward an existing deficit without requesting a movement.
         val unchangedDeficit = current?.takeIf {
@@ -82,18 +90,32 @@ fun parseBulkStock(
                 normalizeToAsciiDigits(rawQuantity).toDoubleOrNull() == it
         }
         val quantity = stockAdjustmentQuantity(rawQuantity, type) ?: unchangedDeficit
-        val delta = if (quantity != null && current != null) {
-            if (type == MovementType.AUDIT) quantity - current else quantity
-        } else null
-        val newStock = if (delta != null && current != null && quantity != null) {
-            if (type == MovementType.AUDIT) quantity else current + delta
-        } else null
+        val delta = when {
+            quantity == null -> null
+            type == MovementType.OPENING_BALANCE -> quantity
+            type == MovementType.RESTOCK -> quantity
+            type == MovementType.AUDIT && current != null -> quantity - current
+            else -> null
+        }
+        val newStock = when {
+            delta == null || quantity == null -> null
+            type == MovementType.AUDIT -> if (current != null) quantity else null
+            type == MovementType.OPENING_BALANCE -> if (current != null) current + delta else delta
+            type == MovementType.RESTOCK -> if (current != null) current + delta else delta
+            else -> null
+        }
         val note = cell(if (hasHeader) headers.indexOfFirst { it in noteHeaders } else quantityColumn + 1).ifBlank { null }
         val error = when {
             matches.size > 1 -> "چند کالا با این نام یا کد پیدا شد. کد دقیق کالا را وارد کنید."
             item == null -> "کالای فعال با این نام یا کد پیدا نشد."
-            current == null -> "موجودی فعلی کالا در دسترس نیست."
-            quantity == null -> if (type == MovementType.AUDIT) "مقدار باید عددی و نامنفی باشد." else "مقدار شارژ باید عددی و بیشتر از صفر باشد."
+            type == MovementType.AUDIT && summaryRow == null -> "موجودی فعلی کالا در دسترس نیست."
+            type == MovementType.AUDIT && current == null -> "این کالا هنوز شمارش نشده است؛ ابتدا موجودی اولیه ثبت کنید."
+            type == MovementType.RESTOCK && summaryRow == null -> "موجودی فعلی کالا در دسترس نیست."
+            quantity == null -> when (type) {
+                MovementType.AUDIT -> "مقدار باید عددی و نامنفی باشد."
+                MovementType.OPENING_BALANCE -> "مقدار موجودی اولیه باید عددی و نامنفی باشد."
+                else -> "مقدار شارژ باید عددی و بیشتر از صفر باشد."
+            }
             delta?.isFinite() != true || newStock?.isFinite() != true -> "مقدار واردشده خارج از محدوده است."
             row.cells.drop(if (hasHeader) headers.size else quantityColumn + 2).any { it.isNotBlank() } -> "تعداد ستون‌های سطر معتبر نیست."
             else -> null
@@ -101,18 +123,22 @@ fun parseBulkStock(
         BulkStockRow(row.lineNumber, identifier, item, current, newStock, delta, note, error)
     }
     val duplicates = parsed.mapNotNull { it.item?.id }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
-    return BulkStockPreview(parsed.map { row ->
-        if (row.item?.id in duplicates) row.copy(error = listOfNotNull(row.error, "این کالا در فایل تکرار شده است.").joinToString(" "))
-        else row
-    })
+    return BulkStockPreview(
+        rows = parsed.map { row ->
+            if (row.item?.id in duplicates) row.copy(error = listOfNotNull(row.error, "این کالا در فایل تکرار شده است.").joinToString(" "))
+            else row
+        },
+        type = type,
+    )
 }
 
 fun buildStockCountTemplate(catalog: List<CatalogItem>, summary: List<ReorderSummaryItem>): String = buildString {
     val balances = summary.associateBy { it.itemId }
     append("\uFEFFsku,name,unit,current_stock,new_stock,note\r\n")
     catalog.filter { it.isActive }.forEach { item ->
-        val current = requireNotNull(balances[item.id]) { "موجودی فعلی همه کالاها در دسترس نیست." }.currentStock
-        val fields = listOf(item.sku.orEmpty(), item.name, item.baseUnit, current.toString(), current.toString(), "")
+        val row = requireNotNull(balances[item.id]) { "موجودی فعلی همه کالاها در دسترس نیست." }
+        val currentText = if (row.isUncounted) "" else row.currentStock.toString()
+        val fields = listOf(item.sku.orEmpty(), item.name, item.baseUnit, currentText, currentText, "")
         append(fields.joinToString(",", transform = ::escapeCsv))
         append("\r\n")
     }

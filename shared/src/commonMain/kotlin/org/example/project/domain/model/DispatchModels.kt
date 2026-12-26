@@ -13,6 +13,16 @@ enum class MovementType {
 
     @SerialName("AUDIT")
     AUDIT,
+
+    @SerialName("OPENING_BALANCE")
+    OPENING_BALANCE,
+}
+
+fun MovementType.toPersianLabel(): String = when (this) {
+    MovementType.WITHDRAWAL -> "خروج انبار"
+    MovementType.RESTOCK -> "شارژ انبار"
+    MovementType.AUDIT -> "شمارش انبار"
+    MovementType.OPENING_BALANCE -> "موجودی اولیه"
 }
 
 @Serializable
