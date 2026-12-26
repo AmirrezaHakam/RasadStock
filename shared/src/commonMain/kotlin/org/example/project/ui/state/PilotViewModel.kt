@@ -234,21 +234,41 @@ class PilotViewModel(
         refreshAllFor(session)
     }
 
-    fun signIn(email: String, password: String) {
+    fun signIn(email: String, password: String, mode: LoginRoleMode = LoginRoleMode.SUPERVISOR) {
         if (email.isBlank() || password.isBlank()) {
             _uiState.update { it.copy(errorMessage = "ایمیل و رمز عبور را وارد کنید.") }
             return
         }
         records = null
         requestId = null
-        _uiState.update { it.copy(auth = AuthState.SigningIn, supervisorDraft = SupervisorDraftState(), errorMessage = null, successMessage = null) }
+        _uiState.update {
+            it.copy(
+                auth = AuthState.SigningIn,
+                supervisorDraft = SupervisorDraftState(),
+                openInDispatchMode = false,
+                errorMessage = null,
+                successMessage = null,
+            )
+        }
         scope.launch {
             val result = repository.signIn(email.trim(), password)
             result.fold(
                 onSuccess = { session ->
+                    if (mode == LoginRoleMode.MANAGER && !session.isAdmin) {
+                        repository.signOut()
+                        _uiState.update {
+                            it.copy(
+                                auth = AuthState.LoggedOut,
+                                openInDispatchMode = false,
+                                errorMessage = "این حساب دسترسی مدیریت ندارد؛ لطفاً از بخش ورود سرشیفت وارد شوید.",
+                            )
+                        }
+                        return@fold
+                    }
                     _uiState.update {
                         it.copy(
                             auth = AuthState.Authenticated(session),
+                            openInDispatchMode = mode == LoginRoleMode.SUPERVISOR && session.isAdmin,
                             errorMessage = null,
                             supervisorDraft = SupervisorDraftState(),
                             manager = ManagerDashboardState(),
@@ -262,6 +282,54 @@ class PilotViewModel(
                         it.copy(
                             auth = AuthState.LoggedOut,
                             errorMessage = error.userMessage("ورود ناموفق بود."),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun clearPasswordUpdateError() {
+        _uiState.update { it.copy(manager = it.manager.copy(passwordUpdateError = null)) }
+    }
+
+    fun updatePassword(newPassword: String, confirmPassword: String, onSuccess: () -> Unit = {}) {
+        val validationError = when {
+            newPassword.isBlank() -> "رمز عبور جدید را وارد کنید."
+            newPassword.length < 8 -> "رمز عبور جدید باید حداقل ۸ کاراکتر باشد."
+            newPassword != confirmPassword -> "رمز عبور جدید و تکرار آن یکسان نیستند."
+            else -> null
+        }
+        if (validationError != null) {
+            _uiState.update { it.copy(manager = it.manager.copy(passwordUpdateError = validationError)) }
+            return
+        }
+        if (_uiState.value.manager.isUpdatingPassword) return
+        _uiState.update {
+            it.copy(
+                manager = it.manager.copy(isUpdatingPassword = true, passwordUpdateError = null),
+                errorMessage = null,
+                successMessage = null,
+            )
+        }
+        scope.launch {
+            repository.updatePassword(newPassword).fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            manager = it.manager.copy(isUpdatingPassword = false, passwordUpdateError = null),
+                            successMessage = "رمز عبور با موفقیت تغییر یافت.",
+                        )
+                    }
+                    onSuccess()
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            manager = it.manager.copy(
+                                isUpdatingPassword = false,
+                                passwordUpdateError = error.userMessage("تغییر رمز عبور ناموفق بود."),
+                            ),
                         )
                     }
                 },

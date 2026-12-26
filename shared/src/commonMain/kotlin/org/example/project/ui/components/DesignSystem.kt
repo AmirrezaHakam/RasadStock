@@ -538,6 +538,7 @@ fun AppTopBar(
     modeSwitchLabel: String? = null,
     modeSwitchEnabled: Boolean = true,
     onModeSwitch: (() -> Unit)? = null,
+    onChangePassword: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
@@ -683,6 +684,16 @@ fun AppTopBar(
                                     )
                                 }
                             }
+                        }
+
+                        if (onChangePassword != null) {
+                            TopBarActionButton(
+                                icon = AppIcons.Lock,
+                                contentDescription = "تغییر رمز عبور",
+                                onClick = onChangePassword,
+                                containerColor = actionContainer,
+                                contentColor = colors.onSurface,
+                            )
                         }
 
                         TopBarActionButton(

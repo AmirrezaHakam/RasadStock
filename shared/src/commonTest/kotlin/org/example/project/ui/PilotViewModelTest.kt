@@ -22,6 +22,7 @@ import org.example.project.domain.model.UserRole
 import org.example.project.ui.screen.filterManagerSummary
 import org.example.project.ui.screen.managerCategoryOptions
 import org.example.project.ui.state.AuthState
+import org.example.project.ui.state.LoginRoleMode
 import org.example.project.ui.state.PilotViewModel
 import org.example.project.ui.state.StockStatusFilter
 import org.example.project.ui.state.SupervisorDraftState
@@ -437,5 +438,48 @@ class PilotViewModelTest {
             listOf("i-2"),
             filterManagerSummary(summary, StockStatusFilter.ALL, SupervisorDraftState.FREQUENT_CATEGORY_FILTER, "رول", frequentIds).map { it.itemId },
         )
+    }
+
+    @Test
+    fun supervisorAccountIsRejectedOnManagerLoginTabAndAdminCanEnterDispatchViaSupervisorTab() = runTest {
+        val repo = FakeInventoryRepository(initialUser = null)
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+
+        vm.signIn("supervisor@demo.local", "pass", LoginRoleMode.MANAGER)
+        advanceUntilIdle()
+
+        assertEquals(AuthState.LoggedOut, vm.uiState.value.auth)
+        assertEquals(
+            "این حساب دسترسی مدیریت ندارد؛ لطفاً از بخش ورود سرشیفت وارد شوید.",
+            vm.uiState.value.errorMessage,
+        )
+
+        vm.signIn("manager@demo.local", "pass", LoginRoleMode.SUPERVISOR)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.auth is AuthState.Authenticated)
+        assertTrue(vm.uiState.value.openInDispatchMode)
+    }
+
+    @Test
+    fun updatePasswordValidatesLengthAndMismatchThenSucceeds() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+
+        var succeeded = false
+        vm.updatePassword("short", "short") { succeeded = true }
+        assertFalse(succeeded)
+        assertEquals("رمز عبور جدید باید حداقل ۸ کاراکتر باشد.", vm.uiState.value.manager.passwordUpdateError)
+
+        vm.updatePassword("StrongPass1", "DifferentPass2") { succeeded = true }
+        assertFalse(succeeded)
+        assertEquals("رمز عبور جدید و تکرار آن یکسان نیستند.", vm.uiState.value.manager.passwordUpdateError)
+
+        vm.updatePassword("StrongPass1", "StrongPass1") { succeeded = true }
+        advanceUntilIdle()
+        assertTrue(succeeded)
+        assertNull(vm.uiState.value.manager.passwordUpdateError)
+        assertEquals("رمز عبور با موفقیت تغییر یافت.", vm.uiState.value.successMessage)
     }
 }

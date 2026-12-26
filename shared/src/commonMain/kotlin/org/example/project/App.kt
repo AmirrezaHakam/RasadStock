@@ -67,13 +67,15 @@ fun App(
                 LoginScreen(
                     isLoading = auth == AuthState.SigningIn,
                     errorMessage = state.errorMessage,
-                    onManagerSignIn = viewModel::signIn,
+                    onSignIn = viewModel::signIn,
                 )
             }
 
             is AuthState.Authenticated -> {
                 val session = auth.session
-                var adminDispatchMode by rememberSaveable(session.profile.id) { mutableStateOf(false) }
+                var adminDispatchMode by rememberSaveable(session.profile.id) {
+                    mutableStateOf(state.openInDispatchMode && session.isAdmin)
+                }
                 val backToManager: (() -> Unit)? = if (session.isAdmin) {
                     {
                         if (!state.supervisorDraft.isSubmitting) {
@@ -183,6 +185,10 @@ fun App(
                             onOrderOverrideReset = viewModel::resetOrderQuantityOverride,
                             onSubmitAdjustment = viewModel::submitAdjustment,
                             onClearMessages = viewModel::clearMessages,
+                            isUpdatingPassword = state.manager.isUpdatingPassword,
+                            passwordUpdateError = state.manager.passwordUpdateError,
+                            onClearPasswordUpdateError = viewModel::clearPasswordUpdateError,
+                            onUpdatePassword = viewModel::updatePassword,
                             onSwitchToDispatch = {
                                 if (!state.isBranchSwitching) adminDispatchMode = true
                             },

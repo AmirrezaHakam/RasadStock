@@ -60,6 +60,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -172,26 +174,37 @@ fun ManagerDashboardScreen(
     onOrderOverrideReset: (String) -> Unit,
     onSubmitAdjustment: (itemId: String, rawDelta: String, type: MovementType, note: String?) -> Unit,
     onClearMessages: () -> Unit,
+    isUpdatingPassword: Boolean = false,
+    passwordUpdateError: String? = null,
+    onClearPasswordUpdateError: () -> Unit = {},
+    onUpdatePassword: (newPassword: String, confirmPassword: String, onSuccess: () -> Unit) -> Unit = { _, _, _ -> },
     onSwitchToDispatch: (() -> Unit)? = null,
     frequentItemIds: Set<String> = emptySet(),
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(0) }
+    var showChangePasswordDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+
+    val managerDisplayName = managerName.trim().ifBlank { "مدیر شعبه" }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             AppTopBar(
-                roleLabel = "مدیر شعبه",
-                userName = managerName,
+                roleLabel = managerDisplayName,
+                userName = managerDisplayName,
                 isRefreshing = isLoading,
                 onRefresh = onRefresh,
                 onLogout = onLogout,
                 modeSwitchLabel = if (onSwitchToDispatch != null) "ثبت حواله" else null,
                 modeSwitchEnabled = !isBranchSwitching,
                 onModeSwitch = onSwitchToDispatch,
+                onChangePassword = {
+                    onClearPasswordUpdateError()
+                    showChangePasswordDialog = true
+                },
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -293,6 +306,179 @@ fun ManagerDashboardScreen(
             }
         }
     }
+
+    if (showChangePasswordDialog) {
+        ChangePasswordDialog(
+            isSubmitting = isUpdatingPassword,
+            errorMessage = passwordUpdateError,
+            onDismiss = {
+                if (!isUpdatingPassword) {
+                    onClearPasswordUpdateError()
+                    showChangePasswordDialog = false
+                }
+            },
+            onSubmit = { newPassword, confirmPassword ->
+                onUpdatePassword(newPassword, confirmPassword) {
+                    showChangePasswordDialog = false
+                    scope.launch {
+                        snackbarHostState.showSnackbar("رمز عبور با موفقیت تغییر یافت.")
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ChangePasswordDialog(
+    isSubmitting: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSubmit: (newPassword: String, confirmPassword: String) -> Unit,
+) {
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var newPasswordVisible by remember { mutableStateOf(false) }
+    var confirmPasswordVisible by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val statusColors = AppThemeTokens.statusColors
+    val surfaces = AppThemeTokens.surfaceColors
+    val fieldColors = rasadFieldColors()
+    val fieldShape = RoundedCornerShape(12.dp)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = surfaces.card,
+        title = {
+            Text(
+                text = "تغییر رمز عبور",
+                style = MaterialTheme.typography.titleLarge,
+                color = colors.onSurface,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "رمز عبور جدید باید حداقل ۸ کاراکتر باشد.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "رمز عبور جدید",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurface,
+                    )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = newPassword,
+                            onValueChange = { newPassword = it },
+                            placeholder = { Text("••••••••", style = MaterialTheme.typography.bodyMedium) },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { newPasswordVisible = !newPasswordVisible },
+                                    enabled = !isSubmitting,
+                                    modifier = Modifier.size(44.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (newPasswordVisible) AppIcons.VisibilityOff else AppIcons.Visibility,
+                                        contentDescription = if (newPasswordVisible) "پنهان کردن رمز عبور" else "نمایش رمز عبور",
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            },
+                            singleLine = true,
+                            enabled = !isSubmitting,
+                            visualTransformation = if (newPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            shape = fieldShape,
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "تکرار رمز عبور جدید",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurface,
+                    )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = confirmPassword,
+                            onValueChange = { confirmPassword = it },
+                            placeholder = { Text("••••••••", style = MaterialTheme.typography.bodyMedium) },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { confirmPasswordVisible = !confirmPasswordVisible },
+                                    enabled = !isSubmitting,
+                                    modifier = Modifier.size(44.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (confirmPasswordVisible) AppIcons.VisibilityOff else AppIcons.Visibility,
+                                        contentDescription = if (confirmPasswordVisible) "پنهان کردن تکرار رمز عبور" else "نمایش تکرار رمز عبور",
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            },
+                            singleLine = true,
+                            enabled = !isSubmitting,
+                            visualTransformation = if (confirmPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            shape = fieldShape,
+                            colors = fieldColors,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        )
+                    }
+                }
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = statusColors.criticalContainer,
+                        contentColor = statusColors.criticalContent,
+                        border = BorderStroke(1.dp, statusColors.criticalBorder ?: surfaces.outline),
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(newPassword, confirmPassword) },
+                enabled = !isSubmitting,
+                shape = fieldShape,
+                modifier = Modifier.heightIn(min = 44.dp),
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.onPrimary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text("ثبت رمز جدید", style = MaterialTheme.typography.labelMedium)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSubmitting,
+                modifier = Modifier.heightIn(min = 44.dp),
+            ) {
+                Text("انصراف", style = MaterialTheme.typography.labelMedium)
+            }
+        },
+    )
 }
 
 private data class ManagerTab(val label: String, val icon: ImageVector)

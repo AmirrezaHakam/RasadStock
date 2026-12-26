@@ -72,6 +72,29 @@ class SupabaseInventoryRepository(
         activeBranchId = null
     }
 
+    override suspend fun updatePassword(newPassword: String): Result<Unit> {
+        return try {
+            client.auth.updateUser {
+                password = newPassword
+            }
+            Result.success(Unit)
+        } catch (e: Throwable) {
+            val raw = e.message?.lowercase().orEmpty()
+            val message = when {
+                "401" in raw || "jwt" in raw || "session" in raw || "unauthorized" in raw ->
+                    "نشست کاربری شما منقضی شده است. لطفاً دوباره وارد شوید."
+                "same password" in raw || "different from the old" in raw ->
+                    "رمز عبور جدید باید با رمز قبلی متفاوت باشد."
+                "weak" in raw || "at least" in raw || "length" in raw ->
+                    "رمز عبور باید حداقل ۸ کاراکتر و امن‌تر باشد."
+                "network" in raw || "timeout" in raw || "connect" in raw || "socket" in raw ->
+                    "ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید."
+                else -> "تغییر رمز عبور ناموفق بود. لطفاً دوباره تلاش کنید."
+            }
+            Result.failure(Exception(message, e))
+        }
+    }
+
     override suspend fun cachedUserId(): String? {
         client.auth.awaitInitialization()
         return client.auth.currentUserOrNull()?.id

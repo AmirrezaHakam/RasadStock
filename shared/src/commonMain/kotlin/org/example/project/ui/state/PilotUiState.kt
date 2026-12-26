@@ -12,6 +12,11 @@ import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.model.UserProfile
 import org.example.project.domain.model.UserSession
 
+enum class LoginRoleMode(val label: String) {
+    SUPERVISOR("ورود سرشیفت"),
+    MANAGER("ورود مدیریت"),
+}
+
 sealed interface AuthState {
     data object LoggedOut : AuthState
     data object Loading : AuthState
@@ -52,6 +57,8 @@ data class ManagerDashboardState(
     val isLoading: Boolean = false,
     val isAdjusting: Boolean = false,
     val summaryError: String? = null,
+    val isUpdatingPassword: Boolean = false,
+    val passwordUpdateError: String? = null,
 )
 
 data class CatalogEditorState(
@@ -131,4 +138,5 @@ data class PilotUiState(
     val supervisorDraft: SupervisorDraftState = SupervisorDraftState(),
     val manager: ManagerDashboardState = ManagerDashboardState(),
     val admin: AdminInventoryState = AdminInventoryState(),
+    val openInDispatchMode: Boolean = false,
 )

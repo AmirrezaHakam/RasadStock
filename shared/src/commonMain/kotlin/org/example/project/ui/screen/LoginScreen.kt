@@ -49,14 +49,17 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.example.project.theme.AppThemeTokens
 import org.example.project.ui.components.AppIcons
+import org.example.project.ui.components.RasadSegmentedSelector
 import org.example.project.ui.components.rasadFieldColors
+import org.example.project.ui.state.LoginRoleMode
 
 @Composable
 fun LoginScreen(
     isLoading: Boolean,
     errorMessage: String?,
-    onManagerSignIn: (email: String, password: String) -> Unit,
+    onSignIn: (email: String, password: String, mode: LoginRoleMode) -> Unit,
 ) {
+    var selectedMode by rememberSaveable { mutableStateOf(LoginRoleMode.SUPERVISOR) }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var dismissedError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -90,7 +93,18 @@ fun LoginScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    BrandHeader()
+                    BrandHeader(selectedMode)
+
+                    RasadSegmentedSelector(
+                        options = LoginRoleMode.entries,
+                        selected = selectedMode,
+                        label = { it.label },
+                        onSelect = {
+                            selectedMode = it
+                            dismissedError = errorMessage
+                        },
+                        enabled = !isLoading,
+                    )
 
                     if (errorMessage != null && dismissedError != errorMessage) {
                         LoginErrorBanner(
@@ -100,12 +114,13 @@ fun LoginScreen(
                     }
 
                     CredentialsForm(
+                        mode = selectedMode,
                         email = email,
                         password = password,
                         isLoading = isLoading,
                         onEmailChange = { email = it },
                         onPasswordChange = { password = it },
-                        onSubmit = { onManagerSignIn(email, password) },
+                        onSubmit = { onSignIn(email, password, selectedMode) },
                     )
                 }
             }
@@ -114,7 +129,7 @@ fun LoginScreen(
 }
 
 @Composable
-private fun BrandHeader() {
+private fun BrandHeader(mode: LoginRoleMode) {
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
     val status = AppThemeTokens.statusColors
@@ -151,7 +166,11 @@ private fun BrandHeader() {
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "با ایمیل و رمز عبور حساب کاربری خود وارد شوید",
+                text = if (mode == LoginRoleMode.MANAGER) {
+                    "پنل مدیریت و پایش موجودی شعبه"
+                } else {
+                    "ثبت حواله مصرفی شیفت با حساب کاربری خود"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -208,6 +227,7 @@ private fun LoginErrorBanner(
 
 @Composable
 private fun CredentialsForm(
+    mode: LoginRoleMode,
     email: String,
     password: String,
     isLoading: Boolean,
@@ -235,7 +255,12 @@ private fun CredentialsForm(
                 OutlinedTextField(
                     value = email,
                     onValueChange = onEmailChange,
-                    placeholder = { Text("name@velenjak.local", style = MaterialTheme.typography.bodyMedium) },
+                    placeholder = {
+                        Text(
+                            text = if (mode == LoginRoleMode.MANAGER) "manager@velenjak.local" else "shift@velenjak.local",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    },
                     singleLine = true,
                     enabled = !isLoading,
                     textStyle = MaterialTheme.typography.bodyMedium,
@@ -321,7 +346,7 @@ private fun CredentialsForm(
                 Spacer(Modifier.size(8.dp))
             }
             Text(
-                text = "ورود",
+                text = mode.label,
                 style = MaterialTheme.typography.labelLarge,
                 textAlign = TextAlign.Center,
             )

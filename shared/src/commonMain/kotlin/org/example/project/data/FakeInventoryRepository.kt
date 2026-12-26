@@ -253,6 +253,8 @@ class FakeInventoryRepository(
         buildSession(profile, preferredBranchId = null)
     }
 
+    override suspend fun updatePassword(newPassword: String): Result<Unit> = Result.success(Unit)
+
     override fun observeSessionExpired(): kotlinx.coroutines.flow.Flow<Unit> = kotlinx.coroutines.flow.emptyFlow()
 
     override suspend fun signOut(): Result<Unit> = runCatching {

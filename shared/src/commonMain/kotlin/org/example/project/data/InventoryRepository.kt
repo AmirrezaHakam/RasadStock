@@ -21,6 +21,8 @@ interface InventoryRepository {
 
     suspend fun signOut(): Result<Unit>
 
+    suspend fun updatePassword(newPassword: String): Result<Unit>
+
     /** Emits when an authenticated session ends unexpectedly (not via [signOut]). */
     fun observeSessionExpired(): Flow<Unit>
 
