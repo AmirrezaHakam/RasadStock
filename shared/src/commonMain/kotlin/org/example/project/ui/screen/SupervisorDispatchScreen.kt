@@ -37,8 +37,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
@@ -84,6 +87,7 @@ import org.example.project.domain.model.ActiveShiftContext
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ShiftSlot
+import org.example.project.domain.model.ShiftVoucherStatus
 import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.util.formatShiftDate
@@ -97,6 +101,7 @@ import org.example.project.ui.components.AppTopBar
 import org.example.project.ui.components.InlineFeedbackBanner
 import org.example.project.ui.components.RasadCard
 import org.example.project.ui.components.rasadFieldColors
+import org.example.project.ui.state.ShiftVoucherUiState
 import org.example.project.ui.state.SupervisorDraftState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -121,6 +126,13 @@ fun SupervisorDispatchScreen(
     onUpdateDelayedEntry: (Boolean, String, ShiftSlot) -> Unit,
     onSubmit: () -> Unit,
     onClearMessages: () -> Unit,
+    voucherState: ShiftVoucherUiState = ShiftVoucherUiState(),
+    onVoucherAddPreset: ((CatalogItem, UnitPreset) -> Unit)? = null,
+    onVoucherAddCustom: ((CatalogItem, String) -> Unit)? = null,
+    onVoucherSetQuantity: ((CatalogItem, String) -> Unit)? = null,
+    onVoucherRemoveItem: ((String) -> Unit)? = null,
+    onVoucherFinalize: (() -> Unit)? = null,
+    onVoucherRetry: (() -> Unit)? = null,
     shiftHeader: @Composable () -> Unit = {},
     modeSwitchLabel: String? = null,
     modeSwitchEnabled: Boolean = true,
@@ -128,6 +140,66 @@ fun SupervisorDispatchScreen(
 ) {
     val customInputs = remember { mutableStateMapOf<String, String>() }
     var showMobileDraftSheet by remember { mutableStateOf(false) }
+    var showFinalizeConfirm by remember { mutableStateOf(false) }
+    var editingVoucherItem by remember { mutableStateOf<Pair<CatalogItem, Double>?>(null) }
+    var editQtyText by remember { mutableStateOf("") }
+    var editQtyError by remember { mutableStateOf<String?>(null) }
+
+    val catalogById = remember(catalog) { catalog.associateBy { it.id } }
+    val activeVoucher = voucherState.voucher
+    val isVoucherMode = activeVoucher != null && onVoucherFinalize != null
+    val isVoucherLocked = activeVoucher?.status == ShiftVoucherStatus.FINALIZED
+    val effectiveLines = remember(isVoucherMode, voucherState.items, draft.draftLines, catalogById) {
+        if (!isVoucherMode) {
+            draft.draftLines
+        } else {
+            voucherState.items.map { vi ->
+                val cat = catalogById[vi.itemId]
+                val unit = cat?.baseUnit.orEmpty()
+                DispatchDraftLine(
+                    itemId = vi.itemId,
+                    itemName = cat?.name ?: vi.itemId,
+                    baseUnit = unit,
+                    quantityBase = vi.qtyBase,
+                    displaySummary = vi.note?.takeIf { it.isNotBlank() }
+                        ?: "${toPersianDigits(formatQuantity(vi.qtyBase))} $unit".trim(),
+                )
+            }
+        }
+    }
+    val effectiveBusy = draft.isSubmitting || voucherState.isFinalizing
+    val effectiveEditable = !effectiveBusy && !isVoucherLocked
+    val effectiveAddPreset: (CatalogItem, UnitPreset) -> Unit = { item, preset ->
+        if (isVoucherMode && onVoucherAddPreset != null) onVoucherAddPreset(item, preset)
+        else onAddPreset(item, preset)
+    }
+    val effectiveAddCustom: (CatalogItem, String) -> Unit = { item, raw ->
+        if (isVoucherMode && onVoucherAddCustom != null) onVoucherAddCustom(item, raw)
+        else onAddCustom(item, raw)
+    }
+    val effectiveRemoveLine: (String) -> Unit = { itemId ->
+        if (isVoucherMode && onVoucherRemoveItem != null) onVoucherRemoveItem(itemId)
+        else onRemoveDraftLine(itemId)
+    }
+    val effectiveDecreaseLine: (String) -> Unit = { itemId ->
+        if (isVoucherMode && onVoucherSetQuantity != null && onVoucherRemoveItem != null) {
+            val cat = catalogById[itemId]
+            val currentQty = voucherState.items.firstOrNull { it.itemId == itemId }?.qtyBase ?: 0.0
+            val next = currentQty - 1.0
+            if (next <= 0.0) onVoucherRemoveItem(itemId)
+            else if (cat != null) onVoucherSetQuantity(cat, next.toString())
+        } else {
+            onDecreaseQuantity(itemId)
+        }
+    }
+    val openEditDialog: (String, Double) -> Unit = { itemId, currentQty ->
+        val cat = catalogById[itemId]
+        if (cat != null && onVoucherSetQuantity != null && effectiveEditable) {
+            editingVoucherItem = cat to currentQty
+            editQtyText = formatQuantity(currentQty)
+            editQtyError = null
+        }
+    }
 
     LaunchedEffect(draft.lastSubmittedDispatchId) {
         if (draft.lastSubmittedDispatchId != null) {
@@ -201,10 +273,12 @@ fun SupervisorDispatchScreen(
                             onRefresh = onRefresh,
                             onSearchChange = onSearchChange,
                             onCategoryChange = onCategoryChange,
-                            onAddPreset = onAddPreset,
-                            onAddCustom = onAddCustom,
-                            onRemoveDraftLine = onRemoveDraftLine,
-                            onDecreaseQuantity = onDecreaseQuantity,
+                            onAddPreset = effectiveAddPreset,
+                            onAddCustom = effectiveAddCustom,
+                            onRemoveDraftLine = effectiveRemoveLine,
+                            onDecreaseQuantity = effectiveDecreaseLine,
+                            overrideDraftLines = effectiveLines,
+                            cardsEditable = effectiveEditable,
                         )
 
                         // End/Left column (~36%): Sticky live dispatch draft receipt
@@ -222,14 +296,21 @@ fun SupervisorDispatchScreen(
                                 DraftReceiptContent(
                                     shiftLabel = draft.shiftLabel,
                                     shiftContext = draft.context,
-                                    draftLines = draft.draftLines,
+                                    draftLines = effectiveLines,
                                     note = draft.note,
-                                    isSubmitting = draft.isSubmitting,
+                                    isSubmitting = effectiveBusy,
                                     showDragHandle = false,
+                                    voucherState = voucherState,
+                                    isVoucherMode = isVoucherMode,
                                     onNoteChange = onNoteChange,
-                                    onRemoveLine = onRemoveDraftLine,
+                                    onRemoveLine = effectiveRemoveLine,
+                                    onEditLineQuantity = if (isVoucherMode && onVoucherSetQuantity != null) openEditDialog else null,
                                     onUpdateDelayedEntry = onUpdateDelayedEntry,
-                                    onSubmit = onSubmit,
+                                    onVoucherRetry = onVoucherRetry,
+                                    onSubmit = {
+                                        if (isVoucherMode) showFinalizeConfirm = true
+                                        else onSubmit()
+                                    },
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -251,16 +332,18 @@ fun SupervisorDispatchScreen(
                             onRefresh = onRefresh,
                             onSearchChange = onSearchChange,
                             onCategoryChange = onCategoryChange,
-                            onAddPreset = onAddPreset,
-                            onAddCustom = onAddCustom,
-                            onRemoveDraftLine = onRemoveDraftLine,
-                            onDecreaseQuantity = onDecreaseQuantity,
+                            onAddPreset = effectiveAddPreset,
+                            onAddCustom = effectiveAddCustom,
+                            onRemoveDraftLine = effectiveRemoveLine,
+                            onDecreaseQuantity = effectiveDecreaseLine,
+                            overrideDraftLines = effectiveLines,
+                            cardsEditable = effectiveEditable,
                         )
 
                         MobileStickyDraftBar(
-                            shiftLabel = draft.shiftLabel,
-                            lineCount = draft.draftLines.size,
-                            itemNames = draft.draftLines.joinToString("، ") { it.itemName },
+                            shiftLabel = if (isVoucherLocked) "${draft.shiftLabel} • نهایی شده" else draft.shiftLabel,
+                            lineCount = effectiveLines.size,
+                            itemNames = effectiveLines.joinToString("، ") { it.itemName },
                             onOpenDraft = { showMobileDraftSheet = true },
                             modifier = Modifier.align(Alignment.BottomCenter),
                         )
@@ -280,20 +363,108 @@ fun SupervisorDispatchScreen(
             DraftReceiptContent(
                 shiftLabel = draft.shiftLabel,
                 shiftContext = draft.context,
-                draftLines = draft.draftLines,
+                draftLines = effectiveLines,
                 note = draft.note,
-                isSubmitting = draft.isSubmitting,
+                isSubmitting = effectiveBusy,
                 showDragHandle = true,
+                voucherState = voucherState,
+                isVoucherMode = isVoucherMode,
                 onNoteChange = onNoteChange,
-                onRemoveLine = onRemoveDraftLine,
+                onRemoveLine = effectiveRemoveLine,
+                onEditLineQuantity = if (isVoucherMode && onVoucherSetQuantity != null) openEditDialog else null,
                 onUpdateDelayedEntry = onUpdateDelayedEntry,
-                onSubmit = onSubmit,
+                onVoucherRetry = onVoucherRetry,
+                onSubmit = {
+                    if (isVoucherMode) showFinalizeConfirm = true
+                    else onSubmit()
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
             )
         }
+    }
+
+    if (showFinalizeConfirm && activeVoucher != null) {
+        AlertDialog(
+            onDismissRequest = { if (!voucherState.isFinalizing) showFinalizeConfirm = false },
+            title = { Text("تأیید ثبت نهایی حواله شیفت") },
+            text = {
+                Text(
+                    "پس از ثبت نهایی، حواله ${activeVoucher.shiftType.label} به تاریخ ${formatShiftDate(activeVoucher.shiftDateIso)} " +
+                        "با ${toPersianDigits(effectiveLines.size.toString())} قلم کالا قفل می‌شود و در دفتر انبار ثبت خواهد شد. ادامه می‌دهید؟",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showFinalizeConfirm = false
+                        showMobileDraftSheet = false
+                        onVoucherFinalize?.invoke()
+                    },
+                    enabled = !voucherState.isFinalizing,
+                ) {
+                    Text("ثبت نهایی حواله شیفت")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showFinalizeConfirm = false },
+                    enabled = !voucherState.isFinalizing,
+                ) {
+                    Text("انصراف")
+                }
+            },
+        )
+    }
+
+    editingVoucherItem?.let { (catItem, _) ->
+        AlertDialog(
+            onDismissRequest = { editingVoucherItem = null },
+            title = { Text("ویرایش مقدار ${catItem.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editQtyText,
+                        onValueChange = {
+                            editQtyText = it
+                            editQtyError = null
+                        },
+                        label = { Text("مقدار (${catItem.baseUnit})") },
+                        singleLine = true,
+                        isError = editQtyError != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (editQtyError != null) {
+                        Text(
+                            text = editQtyError.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (parsePositiveNumber(editQtyText) == null) {
+                            editQtyError = "مقدار باید عددی و بیشتر از صفر باشد."
+                        } else {
+                            onVoucherSetQuantity?.invoke(catItem, editQtyText)
+                            editingVoucherItem = null
+                        }
+                    },
+                ) {
+                    Text("ذخیره مقدار")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingVoucherItem = null }) {
+                    Text("انصراف")
+                }
+            },
+        )
     }
 }
 
@@ -315,64 +486,80 @@ private fun CatalogWorkspaceColumn(
     onAddCustom: (CatalogItem, String) -> Unit,
     onRemoveDraftLine: (String) -> Unit,
     onDecreaseQuantity: (String) -> Unit,
+    overrideDraftLines: List<DispatchDraftLine> = draft.draftLines,
+    cardsEditable: Boolean = !draft.isSubmitting,
 ) {
     val chunkedCatalog = remember(catalog) { catalog.chunked(2) }
-    val draftLinesByItemId = remember(draft.draftLines) { draft.draftLines.associateBy { it.itemId } }
+    val draftLinesByItemId = remember(overrideDraftLines) { overrideDraftLines.associateBy { it.itemId } }
+    val surfaces = AppThemeTokens.surfaceColors
 
-    LazyColumn(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(
-            top = if (isWide) 0.dp else 12.dp,
-            bottom = if (isWide) 16.dp else 112.dp,
-        ),
-    ) {
-
-        item {
-            OutlinedTextField(
-                value = draft.searchQuery,
-                onValueChange = onSearchChange,
-                placeholder = {
-                    Text(
-                        "جستجوی نام کالا یا دسته‌بندی...",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = AppIcons.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                },
-                trailingIcon = {
-                    if (draft.searchQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onSearchChange("") },
-                            modifier = Modifier.size(44.dp),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Close,
-                                contentDescription = "پاک کردن جستجو",
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium,
-                shape = RoundedCornerShape(12.dp),
-                colors = rasadFieldColors(),
+    Column(modifier = modifier) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-            )
+                    .padding(top = if (isWide) 0.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = draft.searchQuery,
+                    onValueChange = onSearchChange,
+                    placeholder = {
+                        Text(
+                            "جستجوی نام کالا یا دسته‌بندی...",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = AppIcons.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    trailingIcon = {
+                        if (draft.searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchChange("") },
+                                modifier = Modifier.size(44.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Close,
+                                    contentDescription = "پاک کردن جستجو",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = rasadFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                )
+
+                InventoryCategoryTags(categories, draft.categoryFilter, isWide, onCategoryChange)
+
+                HorizontalDivider(thickness = Dp.Hairline, color = surfaces.outline)
+            }
         }
 
-        item {
-            InventoryCategoryTags(categories, draft.categoryFilter, isWide, onCategoryChange)
-        }
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(
+                top = 12.dp,
+                bottom = if (isWide) 16.dp else 112.dp,
+            ),
+        ) {
 
         if (isCatalogLoading && catalog.isEmpty()) {
             items(3) {
@@ -498,7 +685,7 @@ private fun CatalogWorkspaceColumn(
                     rowItems.forEach { item ->
                         CatalogItemCard(
                             item = item,
-                            editable = !draft.isSubmitting,
+                            editable = cardsEditable,
                             draftLine = draftLinesByItemId[item.id],
                             customValue = customInputs[item.id] ?: "",
                             onCustomValueChange = { customInputs[item.id] = it },
@@ -525,7 +712,7 @@ private fun CatalogWorkspaceColumn(
             items(catalog, key = { it.id }) { item ->
                 CatalogItemCard(
                     item = item,
-                    editable = !draft.isSubmitting,
+                    editable = cardsEditable,
                     draftLine = draftLinesByItemId[item.id],
                     customValue = customInputs[item.id] ?: "",
                     onCustomValueChange = { customInputs[item.id] = it },
@@ -543,6 +730,7 @@ private fun CatalogWorkspaceColumn(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
         }
     }
 }
@@ -981,15 +1169,22 @@ private fun DraftReceiptContent(
     note: String,
     isSubmitting: Boolean,
     showDragHandle: Boolean = false,
+    voucherState: ShiftVoucherUiState = ShiftVoucherUiState(),
+    isVoucherMode: Boolean = false,
     onNoteChange: (String) -> Unit,
     onRemoveLine: (String) -> Unit,
+    onEditLineQuantity: ((String, Double) -> Unit)? = null,
     onUpdateDelayedEntry: (Boolean, String, ShiftSlot) -> Unit,
+    onVoucherRetry: (() -> Unit)? = null,
     onSubmit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
     val status = AppThemeTokens.statusColors
+    val activeVoucher = voucherState.voucher
+    val isVoucherLocked = isVoucherMode && activeVoucher?.status == ShiftVoucherStatus.FINALIZED
+    val controlsEnabled = !isSubmitting && !isVoucherLocked
     val now by produceState(localShiftTime()) {
         while (true) {
             value = localShiftTime()
@@ -1054,12 +1249,69 @@ private fun DraftReceiptContent(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = shiftLabel,
+                    text = if (activeVoucher != null) {
+                        "${activeVoucher.shiftType.label} • ${formatShiftDate(activeVoucher.shiftDateIso)}"
+                    } else {
+                        shiftLabel
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                 )
+                if (activeVoucher != null) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (isVoucherLocked) status.healthyContainer else status.lowContainer,
+                        contentColor = if (isVoucherLocked) status.healthyContent else status.lowContent,
+                    ) {
+                        Text(
+                            text = if (isVoucherLocked) "نهایی شده (قفل)" else "باز • قابل ویرایش",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
                 if (isDelayed) {
                     DelayedEntryBadge("با تأخیر • ${formatShiftDate(selectedDate.toString())}")
+                }
+            }
+            if (isVoucherLocked) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = status.healthyContainer,
+                    contentColor = status.healthyContent,
+                ) {
+                    Text(
+                        text = "این حواله نهایی شده و دیگر قابل تغییر نیست.",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            if (voucherState.isLoading && activeVoucher == null) {
+                Text(
+                    text = "در حال بارگذاری حواله فعال شیفت...",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            } else if (voucherState.error != null && activeVoucher == null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = voucherState.error,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = status.criticalContent,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onVoucherRetry != null) {
+                        TextButton(onClick = onVoucherRetry) {
+                            Text("تلاش مجدد", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
         }
@@ -1132,9 +1384,23 @@ private fun DraftReceiptContent(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            if (onEditLineQuantity != null) {
+                                IconButton(
+                                    onClick = { onEditLineQuantity(line.itemId, line.quantityBase) },
+                                    enabled = controlsEnabled,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Tune,
+                                        contentDescription = "ویرایش مقدار ${line.itemName}",
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = { onRemoveLine(line.itemId) },
-                                enabled = !isSubmitting,
+                                enabled = controlsEnabled,
                                 modifier = Modifier.size(44.dp),
                             ) {
                                 Icon(
@@ -1203,7 +1469,7 @@ private fun DraftReceiptContent(
 
         Button(
             onClick = onSubmit,
-            enabled = !isSubmitting && draftLines.isNotEmpty(),
+            enabled = controlsEnabled && draftLines.isNotEmpty(),
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = colors.primary,
@@ -1231,6 +1497,7 @@ private fun DraftReceiptContent(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = when {
+                        isVoucherLocked -> "حواله نهایی شده (قفل)"
                         isDelayed -> "ثبت نهایی با تأخیر"
                         else -> "ثبت نهایی حواله شیفت"
                     },

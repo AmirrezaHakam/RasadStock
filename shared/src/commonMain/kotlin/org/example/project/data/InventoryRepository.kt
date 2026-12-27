@@ -81,4 +81,28 @@ interface InventoryRepository {
         type: MovementType,
         note: String?,
     ): Result<String>
+
+    suspend fun getOrCreateOpenShiftVoucher(
+        branchId: String,
+        shiftDateIso: String,
+        shiftType: ShiftSlot,
+        note: String? = null,
+    ): Result<ShiftVoucher>
+
+    suspend fun upsertVoucherItem(
+        voucherId: String,
+        itemId: String,
+        qtyBase: Double,
+        note: String? = null,
+    ): Result<ShiftVoucherItem>
+
+    suspend fun removeVoucherItem(
+        voucherId: String,
+        itemId: String,
+    ): Result<Unit>
+
+    suspend fun finalizeShiftVoucher(voucherId: String): Result<ShiftVoucher>
+
+    suspend fun getMovementHistory(limit: Int = 100): Result<List<StockMovementRecord>> =
+        Result.success(emptyList())
 }

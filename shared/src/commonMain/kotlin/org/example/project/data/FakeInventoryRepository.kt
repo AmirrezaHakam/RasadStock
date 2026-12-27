@@ -113,6 +113,7 @@ class FakeInventoryRepository(
 
     private val movements = mutableListOf<StockMovementRecord>()
     private val dispatches = mutableListOf<ShiftDispatchRecord>()
+    private val shiftVouchers = mutableListOf<ShiftVoucher>()
     private var currentUser: UserProfile? = initialUser
     private var activeBranchId: String? = if (initialUser == null) null else DEFAULT_BRANCH_ID
 
@@ -492,7 +493,7 @@ class FakeInventoryRepository(
                 else -> item.safetyStockBase * 2 + itemMovements.sumOf { it.deltaBase }
             }
             val avgDailyBurn = itemMovements
-                .filter { it.movementType == MovementType.WITHDRAWAL }
+                .filter { it.movementType == MovementType.WITHDRAWAL || it.movementType == MovementType.DISPATCH }
                 .sumOf { abs(it.deltaBase) } / 14.0
             val estDaysRemaining = if (currentStock != null && avgDailyBurn > 0) {
                 currentStock.coerceAtLeast(0.0) / avgDailyBurn
@@ -550,6 +551,14 @@ class FakeInventoryRepository(
             .take(limit)
     }
 
+    override suspend fun getMovementHistory(limit: Int): Result<List<StockMovementRecord>> = runCatching {
+        val branchId = requireBranchId()
+        movements
+            .filter { it.branchId == branchId }
+            .sortedByDescending { it.createdAtIso.orEmpty() }
+            .take(limit)
+    }
+
     override suspend fun recordManagerAdjustment(
         itemId: String,
         deltaBase: Double,
@@ -573,7 +582,7 @@ class FakeInventoryRepository(
                 MovementType.AUDIT -> it.delta != 0.0
                 MovementType.RESTOCK -> it.delta > 0.0
                 MovementType.OPENING_BALANCE -> it.delta >= 0.0
-                MovementType.WITHDRAWAL -> false
+                MovementType.WITHDRAWAL, MovementType.DISPATCH -> false
             }
         }) { "مقدار تعدیل معتبر نیست." }
         val session = currentSession().getOrThrow() ?: error("Authentication required")
@@ -596,6 +605,128 @@ class FakeInventoryRepository(
         }
         val existingIds = movements.mapTo(mutableSetOf()) { it.id }
         movements += rows.filter { existingIds.add(it.id) }
+    }
+
+    override suspend fun getOrCreateOpenShiftVoucher(
+        branchId: String,
+        shiftDateIso: String,
+        shiftType: ShiftSlot,
+        note: String?,
+    ): Result<ShiftVoucher> = runCatching {
+        val session = currentSession().getOrThrow() ?: error("Authentication required")
+        require(session.activeBranchId == branchId) { "شعبه فعال تغییر کرده است." }
+        require(shiftDateIso.isNotBlank()) { "تاریخ شیفت الزامی است." }
+        val existing = shiftVouchers.firstOrNull {
+            it.branchId == branchId && it.shiftDateIso == shiftDateIso && it.shiftType == shiftType
+        }
+        if (existing != null) {
+            require(existing.status == ShiftVoucherStatus.OPEN) {
+                "حواله این شیفت قبلاً نهایی شده است."
+            }
+            return@runCatching existing
+        }
+        val now = nowIso()
+        val created = ShiftVoucher(
+            id = Uuid.random().toString(),
+            branchId = branchId,
+            shiftDateIso = shiftDateIso,
+            shiftType = shiftType,
+            status = ShiftVoucherStatus.OPEN,
+            note = note?.trim()?.ifBlank { null },
+            createdBy = session.profile.id,
+            createdAtIso = now,
+            updatedAtIso = now,
+        )
+        shiftVouchers += created
+        created
+    }
+
+    override suspend fun upsertVoucherItem(
+        voucherId: String,
+        itemId: String,
+        qtyBase: Double,
+        note: String?,
+    ): Result<ShiftVoucherItem> = runCatching {
+        val session = currentSession().getOrThrow() ?: error("Authentication required")
+        val branchId = requireBranchId()
+        require(qtyBase.isFinite() && qtyBase > 0.0) { "مقدار کالا باید عددی و بیشتر از صفر باشد." }
+        val index = shiftVouchers.indexOfFirst { it.id == voucherId && it.branchId == branchId }
+        require(index >= 0) { "حواله شیفت پیدا نشد." }
+        val voucher = shiftVouchers[index]
+        require(voucher.status == ShiftVoucherStatus.OPEN) { "حواله نهایی‌شده قابل ویرایش نیست." }
+        require(items.any { it.id == itemId && it.branchId == branchId }) { "کالا در شعبه فعال پیدا نشد." }
+
+        val now = nowIso()
+        val existingItem = voucher.items.firstOrNull { it.itemId == itemId }
+        val updatedItem = ShiftVoucherItem(
+            id = existingItem?.id ?: Uuid.random().toString(),
+            voucherId = voucherId,
+            itemId = itemId,
+            qtyBase = qtyBase,
+            note = note?.trim()?.ifBlank { null },
+            updatedBy = session.profile.id,
+            updatedAtIso = now,
+        )
+        val nextItems = if (existingItem == null) {
+            voucher.items + updatedItem
+        } else {
+            voucher.items.map { if (it.itemId == itemId) updatedItem else it }
+        }
+        shiftVouchers[index] = voucher.copy(items = nextItems, updatedAtIso = now)
+        updatedItem
+    }
+
+    override suspend fun removeVoucherItem(
+        voucherId: String,
+        itemId: String,
+    ): Result<Unit> = runCatching {
+        val branchId = requireBranchId()
+        val index = shiftVouchers.indexOfFirst { it.id == voucherId && it.branchId == branchId }
+        require(index >= 0) { "حواله شیفت پیدا نشد." }
+        val voucher = shiftVouchers[index]
+        require(voucher.status == ShiftVoucherStatus.OPEN) { "حواله نهایی‌شده قابل ویرایش نیست." }
+        shiftVouchers[index] = voucher.copy(
+            items = voucher.items.filterNot { it.itemId == itemId },
+            updatedAtIso = nowIso(),
+        )
+    }
+
+    override suspend fun finalizeShiftVoucher(voucherId: String): Result<ShiftVoucher> = runCatching {
+        val session = currentSession().getOrThrow() ?: error("Authentication required")
+        val branchId = requireBranchId()
+        val index = shiftVouchers.indexOfFirst { it.id == voucherId && it.branchId == branchId }
+        require(index >= 0) { "حواله شیفت پیدا نشد." }
+        val voucher = shiftVouchers[index]
+        require(voucher.status == ShiftVoucherStatus.OPEN) { "حواله این شیفت قبلاً نهایی شده است." }
+        require(voucher.items.isNotEmpty()) { "نمی‌توان حواله خالی را نهایی کرد." }
+
+        val now = nowIso()
+        val itemNames = items.filter { it.branchId == branchId }.associate { it.id to it.name }
+        val dispatchMovements = voucher.items.map { line ->
+            StockMovementRecord(
+                id = Uuid.random().toString(),
+                itemId = line.itemId,
+                itemName = itemNames[line.itemId].orEmpty(),
+                dispatchId = null,
+                batchId = voucher.id,
+                deltaBase = -line.qtyBase,
+                movementType = MovementType.DISPATCH,
+                reportedBy = session.profile.id,
+                note = line.note?.takeIf { it.isNotBlank() } ?: voucher.note,
+                createdAtIso = now,
+                branchId = branchId,
+            )
+        }
+        movements += dispatchMovements
+
+        val finalized = voucher.copy(
+            status = ShiftVoucherStatus.FINALIZED,
+            finalizedBy = session.profile.id,
+            finalizedAtIso = now,
+            updatedAtIso = now,
+        )
+        shiftVouchers[index] = finalized
+        finalized
     }
 
     private fun buildSession(profile: UserProfile, preferredBranchId: String?): UserSession {

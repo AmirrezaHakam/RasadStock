@@ -1,6 +1,7 @@
 package org.example.project.ui.screen
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -815,7 +816,7 @@ private fun ManagerTabBar(
 // Tab 1: Stock Health Board
 // ---------------------------------------------------------------------------------------------
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun StockHealthTab(
     branchId: String?,
@@ -885,17 +886,28 @@ private fun StockHealthTab(
             }
         }
 
-        item {
-            SearchBox(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = "جستجوی نام کالا یا دسته‌بندی...",
+        stickyHeader(key = "manager_inventory_search_and_categories") {
+            val surfaces = AppThemeTokens.surfaceColors
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        item {
-            InventoryCategoryTags(categories, category, !isTableCompact) { selectedCategory = it }
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SearchBox(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = "جستجوی نام کالا یا دسته‌بندی...",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    InventoryCategoryTags(categories, category, !isTableCompact) { selectedCategory = it }
+                    HorizontalDivider(thickness = Dp.Hairline, color = surfaces.outline)
+                }
+            }
         }
 
         if (isLoading && summary.isEmpty()) {

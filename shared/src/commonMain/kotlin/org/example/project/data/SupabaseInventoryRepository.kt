@@ -497,7 +497,7 @@ class SupabaseInventoryRepository(
                 MovementType.AUDIT -> it.delta != 0.0
                 MovementType.RESTOCK -> it.delta > 0.0
                 MovementType.OPENING_BALANCE -> it.delta >= 0.0
-                MovementType.WITHDRAWAL -> false
+                MovementType.WITHDRAWAL, MovementType.DISPATCH -> false
             }
         }) { "مقدار تعدیل معتبر نیست." }
         val session = requireAdminSession()
@@ -660,6 +660,150 @@ class SupabaseInventoryRepository(
         }.sortedBy { it.name }
     }
 
+    override suspend fun getOrCreateOpenShiftVoucher(
+        branchId: String,
+        shiftDateIso: String,
+        shiftType: ShiftSlot,
+        note: String?,
+    ): Result<ShiftVoucher> = runCatching {
+        val session = currentSession().getOrThrow() ?: error("Authentication required")
+        require(session.activeBranchId == branchId) { "شعبه فعال تغییر کرده است." }
+        require(shiftDateIso.isNotBlank()) { "تاریخ شیفت الزامی است." }
+
+        val existing = findShiftVoucher(branchId, shiftDateIso, shiftType)
+        if (existing != null) {
+            require(existing.status == ShiftVoucherStatus.OPEN) {
+                "حواله این شیفت قبلاً نهایی شده است."
+            }
+            return@runCatching existing.copy(items = fetchVoucherItems(existing.id))
+        }
+
+        val newId = Uuid.random().toString()
+        val insertPayload = ShiftVoucherInsert(
+            id = newId,
+            branchId = branchId,
+            shiftDate = shiftDateIso,
+            shiftType = shiftType,
+            note = note?.trim()?.ifBlank { null },
+            createdBy = session.profile.id,
+        )
+        runCatching {
+            client.from(TABLE_SHIFT_VOUCHERS).insert(insertPayload)
+        }.onFailure { err ->
+            val raw = err.message?.lowercase().orEmpty()
+            if ("duplicate" !in raw && "unique" !in raw && "23505" !in raw) throw err
+        }
+
+        val resolved = findShiftVoucher(branchId, shiftDateIso, shiftType)
+            ?: error("ایجاد حواله شیفت ناموفق بود.")
+        require(resolved.status == ShiftVoucherStatus.OPEN) {
+            "حواله این شیفت قبلاً نهایی شده است."
+        }
+        resolved.copy(items = fetchVoucherItems(resolved.id))
+    }
+
+    override suspend fun upsertVoucherItem(
+        voucherId: String,
+        itemId: String,
+        qtyBase: Double,
+        note: String?,
+    ): Result<ShiftVoucherItem> = runCatching {
+        val session = currentSession().getOrThrow() ?: error("Authentication required")
+        require(qtyBase.isFinite() && qtyBase > 0.0) { "مقدار کالا باید عددی و بیشتر از صفر باشد." }
+
+        val payload = ShiftVoucherItemUpsert(
+            voucherId = voucherId,
+            itemId = itemId,
+            qtyBase = qtyBase,
+            note = note?.trim()?.ifBlank { null },
+            updatedBy = session.profile.id,
+            updatedAt = Clock.System.now().toString(),
+        )
+        client.from(TABLE_SHIFT_VOUCHER_ITEMS).upsert(payload) {
+            onConflict = "voucher_id,item_id"
+            select()
+        }.decodeSingle<ShiftVoucherItem>()
+    }
+
+    override suspend fun removeVoucherItem(
+        voucherId: String,
+        itemId: String,
+    ): Result<Unit> = runCatching {
+        client.from(TABLE_SHIFT_VOUCHER_ITEMS).delete {
+            filter {
+                eq("voucher_id", voucherId)
+                eq("item_id", itemId)
+            }
+        }
+    }
+
+    override suspend fun finalizeShiftVoucher(voucherId: String): Result<ShiftVoucher> = runCatching {
+        client.postgrest.rpc(
+            "finalize_shift_voucher",
+            buildJsonObject { put("p_voucher_id", voucherId) },
+        )
+        val voucher = client.from(TABLE_SHIFT_VOUCHERS).select {
+            filter { eq("id", voucherId) }
+            limit(1)
+        }.decodeList<ShiftVoucher>().firstOrNull()
+            ?: error("حواله شیفت پس از نهایی‌سازی پیدا نشد.")
+        voucher.copy(items = fetchVoucherItems(voucherId))
+    }
+
+    override suspend fun getMovementHistory(limit: Int): Result<List<StockMovementRecord>> = runCatching {
+        val branchId = requireBranchId()
+        val rows = client.from(TABLE_STOCK_MOVEMENTS).select {
+            filter { eq("branch_id", branchId) }
+            order("created_at", Order.DESCENDING)
+            this.limit(limit.toLong())
+        }.decodeList<MovementRow>()
+        if (rows.isEmpty()) return@runCatching emptyList()
+
+        val itemIds = rows.map { it.itemId }.distinct()
+        val itemNames = if (itemIds.isEmpty()) {
+            emptyMap()
+        } else {
+            client.from(TABLE_ITEMS).select {
+                filter { isIn("id", itemIds) }
+            }.decodeList<ItemNameRow>().associate { it.id to it.name }
+        }
+
+        rows.map { row ->
+            StockMovementRecord(
+                id = row.id,
+                itemId = row.itemId,
+                itemName = itemNames[row.itemId].orEmpty(),
+                dispatchId = row.dispatchId,
+                batchId = row.batchId,
+                deltaBase = row.deltaBase,
+                movementType = row.movementType,
+                reportedBy = row.reportedBy,
+                note = row.note,
+                createdAtIso = row.createdAt,
+                branchId = row.branchId,
+            )
+        }
+    }
+
+    private suspend fun findShiftVoucher(
+        branchId: String,
+        shiftDateIso: String,
+        shiftType: ShiftSlot,
+    ): ShiftVoucher? = client.from(TABLE_SHIFT_VOUCHERS).select {
+        filter {
+            eq("branch_id", branchId)
+            eq("shift_date", shiftDateIso)
+            eq("shift_type", shiftType.name)
+        }
+        limit(1)
+    }.decodeList<ShiftVoucher>().firstOrNull()
+
+    private suspend fun fetchVoucherItems(voucherId: String): List<ShiftVoucherItem> =
+        client.from(TABLE_SHIFT_VOUCHER_ITEMS).select {
+            filter { eq("voucher_id", voucherId) }
+            order("updated_at", Order.ASCENDING)
+        }.decodeList()
+
     private companion object {
         const val TABLE_PROFILES = "profiles"
         const val TABLE_BRANCHES = "branches"
@@ -669,6 +813,8 @@ class SupabaseInventoryRepository(
         const val TABLE_REORDER_SUMMARY = "v_reorder_summary"
         const val TABLE_STOCK_MOVEMENTS = "stock_movements"
         const val TABLE_SHIFT_DISPATCHES = "shift_dispatches"
+        const val TABLE_SHIFT_VOUCHERS = "shift_vouchers"
+        const val TABLE_SHIFT_VOUCHER_ITEMS = "shift_voucher_items"
     }
 }
 
@@ -739,6 +885,7 @@ private data class StockMovementInsert(
     @SerialName("branch_id") val branchId: String,
     @SerialName("item_id") val itemId: String,
     @SerialName("dispatch_id") val dispatchId: String? = null,
+    @SerialName("batch_id") val batchId: String? = null,
     @SerialName("delta_base") val deltaBase: Double,
     @SerialName("movement_type") val movementType: MovementType,
     @SerialName("reported_by") val reportedBy: String,
@@ -762,6 +909,7 @@ private data class MovementRow(
     @SerialName("branch_id") val branchId: String? = null,
     @SerialName("item_id") val itemId: String,
     @SerialName("dispatch_id") val dispatchId: String? = null,
+    @SerialName("batch_id") val batchId: String? = null,
     @SerialName("delta_base") val deltaBase: Double,
     @SerialName("movement_type") val movementType: MovementType,
     @SerialName("reported_by") val reportedBy: String,
@@ -774,3 +922,24 @@ private data class ItemNameRow(val id: String, val name: String)
 
 @Serializable
 private data class ProfileNameRow(val id: String, @SerialName("full_name") val fullName: String)
+
+@Serializable
+private data class ShiftVoucherInsert(
+    val id: String,
+    @SerialName("branch_id") val branchId: String,
+    @SerialName("shift_date") val shiftDate: String,
+    @SerialName("shift_type") val shiftType: ShiftSlot,
+    val status: ShiftVoucherStatus = ShiftVoucherStatus.OPEN,
+    val note: String? = null,
+    @SerialName("created_by") val createdBy: String,
+)
+
+@Serializable
+private data class ShiftVoucherItemUpsert(
+    @SerialName("voucher_id") val voucherId: String,
+    @SerialName("item_id") val itemId: String,
+    @SerialName("qty_base") val qtyBase: Double,
+    val note: String? = null,
+    @SerialName("updated_by") val updatedBy: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+)

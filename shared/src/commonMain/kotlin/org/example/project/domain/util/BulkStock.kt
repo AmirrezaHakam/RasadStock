@@ -37,7 +37,7 @@ data class BulkStockPreview(
 fun stockAdjustmentQuantity(text: String, type: MovementType): Double? = when (type) {
     MovementType.AUDIT, MovementType.OPENING_BALANCE -> parseNonNegativeNumber(text)
     MovementType.RESTOCK -> parsePositiveNumber(text)
-    MovementType.WITHDRAWAL -> null
+    MovementType.WITHDRAWAL, MovementType.DISPATCH -> null
 }
 
 private val skuHeaders = setOf("sku", "کد", "کد کالا")

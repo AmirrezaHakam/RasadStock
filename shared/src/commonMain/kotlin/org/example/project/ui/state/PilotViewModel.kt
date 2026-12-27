@@ -99,6 +99,7 @@ class PilotViewModel(
             )) }
             if (_uiState.value.supervisorDraft.draftLines.isNotEmpty() || requestId != null) persistDraft()
         }.onFailure { storageError() }
+        loadActiveShiftVoucher(context.branchId, context.shiftDateIso, context.shiftSlot)
     }
 
     fun resumeDraft() {
@@ -143,6 +144,7 @@ class PilotViewModel(
                 persistDraft()
             }
         }.onFailure { storageError() }
+        loadActiveShiftVoucher(updated.branchId, updated.shiftDateIso, updated.shiftSlot)
     }
 
     private fun persistDraft() {
@@ -359,6 +361,15 @@ class PilotViewModel(
             loadManagerData()
             loadAdminCatalog()
         }
+        val activeBranch = session.activeBranchId
+        if (activeBranch != null && (!session.isAdmin || _uiState.value.shiftVoucher.voucher != null)) {
+            val ctx = _uiState.value.supervisorDraft.context
+            loadActiveShiftVoucher(
+                branchId = activeBranch,
+                shiftDateIso = ctx?.shiftDateIso,
+                shiftSlot = ctx?.shiftSlot,
+            )
+        }
     }
 
     fun switchBranch(branchId: String) {
@@ -386,6 +397,7 @@ class PilotViewModel(
                             isBranchSwitching = false,
                             catalog = emptyList(),
                             supervisorDraft = SupervisorDraftState(),
+                            shiftVoucher = ShiftVoucherUiState(),
                             manager = ManagerDashboardState(),
                             admin = AdminInventoryState(),
                         )
@@ -534,6 +546,225 @@ class PilotViewModel(
         _uiState.update { it.copy(supervisorDraft = SupervisorDraftState(shiftLabel = it.supervisorDraft.shiftLabel)) }
     }
 
+    fun loadActiveShiftVoucher(
+        branchId: String? = null,
+        shiftDateIso: String? = null,
+        shiftSlot: ShiftSlot? = null,
+    ) {
+        val session = (_uiState.value.auth as? AuthState.Authenticated)?.session ?: return
+        val targetBranch = branchId ?: session.activeBranchId ?: return
+        val now = localShiftTime()
+        val ctx = _uiState.value.supervisorDraft.context?.takeIf { it.branchId == targetBranch }
+        val targetDate = shiftDateIso ?: ctx?.shiftDateIso ?: now.date.toString()
+        val targetSlot = shiftSlot ?: ctx?.shiftSlot ?: ShiftSlot.atHour(now.hour)
+
+        _uiState.update {
+            it.copy(
+                shiftVoucher = it.shiftVoucher.copy(
+                    isLoading = true,
+                    error = null,
+                ),
+            )
+        }
+        scope.launch {
+            repository.getOrCreateOpenShiftVoucher(
+                branchId = targetBranch,
+                shiftDateIso = targetDate,
+                shiftType = targetSlot,
+                note = _uiState.value.supervisorDraft.note.trim().ifBlank { null },
+            ).fold(
+                onSuccess = { voucher ->
+                    _uiState.update {
+                        it.copy(
+                            shiftVoucher = ShiftVoucherUiState(
+                                voucher = voucher,
+                                items = voucher.items,
+                                isLoading = false,
+                                isFinalizing = false,
+                                error = null,
+                            ),
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    val message = error.userMessage("دریافت حواله فعال شیفت ناموفق بود.")
+                    _uiState.update {
+                        it.copy(
+                            shiftVoucher = it.shiftVoucher.copy(
+                                isLoading = false,
+                                error = message,
+                            ),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun addPresetToVoucher(item: CatalogItem, preset: UnitPreset) {
+        val existingQty = _uiState.value.shiftVoucher.items
+            .firstOrNull { it.itemId == item.id }?.qtyBase ?: 0.0
+        upsertVoucherItem(item, existingQty + preset.multiplierToBase, preset.label)
+    }
+
+    fun addCustomQuantityToVoucher(item: CatalogItem, rawInput: String) {
+        val quantity = parsePositiveNumber(rawInput)
+        if (quantity == null) {
+            _uiState.update {
+                it.copy(
+                    shiftVoucher = it.shiftVoucher.copy(error = "مقدار وارد شده معتبر نیست."),
+                    errorMessage = "مقدار وارد شده معتبر نیست.",
+                )
+            }
+            return
+        }
+        val existingQty = _uiState.value.shiftVoucher.items
+            .firstOrNull { it.itemId == item.id }?.qtyBase ?: 0.0
+        upsertVoucherItem(item, existingQty + quantity)
+    }
+
+    fun setVoucherItemQuantity(item: CatalogItem, rawInput: String) {
+        val quantity = parsePositiveNumber(rawInput)
+        if (quantity == null) {
+            _uiState.update {
+                it.copy(
+                    shiftVoucher = it.shiftVoucher.copy(error = "مقدار وارد شده معتبر نیست."),
+                    errorMessage = "مقدار وارد شده معتبر نیست.",
+                )
+            }
+            return
+        }
+        upsertVoucherItem(item, quantity)
+    }
+
+    fun upsertVoucherItem(item: CatalogItem, qtyBase: Double, note: String? = null) {
+        val voucherState = _uiState.value.shiftVoucher
+        val voucher = voucherState.voucher
+        if (voucher == null || voucherState.isFinalizing || voucher.status != ShiftVoucherStatus.OPEN) return
+        if (!qtyBase.isFinite() || qtyBase <= 0.0) {
+            _uiState.update {
+                it.copy(
+                    shiftVoucher = it.shiftVoucher.copy(error = "مقدار کالا باید عددی و بیشتر از صفر باشد."),
+                    errorMessage = "مقدار کالا باید عددی و بیشتر از صفر باشد.",
+                )
+            }
+            return
+        }
+        scope.launch {
+            repository.upsertVoucherItem(voucher.id, item.id, qtyBase, note).fold(
+                onSuccess = { saved ->
+                    _uiState.update { state ->
+                        val currentItems = state.shiftVoucher.items
+                        val nextItems = if (currentItems.any { it.itemId == saved.itemId }) {
+                            currentItems.map { if (it.itemId == saved.itemId) saved else it }
+                        } else {
+                            currentItems + saved
+                        }
+                        state.copy(
+                            shiftVoucher = state.shiftVoucher.copy(
+                                voucher = state.shiftVoucher.voucher?.copy(items = nextItems),
+                                items = nextItems,
+                                error = null,
+                            ),
+                            errorMessage = null,
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    val message = error.userMessage("ثبت قلم در حواله ناموفق بود.")
+                    _uiState.update {
+                        it.copy(
+                            shiftVoucher = it.shiftVoucher.copy(error = message),
+                            errorMessage = message,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun removeVoucherItem(itemId: String) {
+        val voucherState = _uiState.value.shiftVoucher
+        val voucher = voucherState.voucher
+        if (voucher == null || voucherState.isFinalizing || voucher.status != ShiftVoucherStatus.OPEN) return
+        scope.launch {
+            repository.removeVoucherItem(voucher.id, itemId).fold(
+                onSuccess = {
+                    _uiState.update { state ->
+                        val nextItems = state.shiftVoucher.items.filterNot { it.itemId == itemId }
+                        state.copy(
+                            shiftVoucher = state.shiftVoucher.copy(
+                                voucher = state.shiftVoucher.voucher?.copy(items = nextItems),
+                                items = nextItems,
+                                error = null,
+                            ),
+                            errorMessage = null,
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    val message = error.userMessage("حذف قلم از حواله ناموفق بود.")
+                    _uiState.update {
+                        it.copy(
+                            shiftVoucher = it.shiftVoucher.copy(error = message),
+                            errorMessage = message,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun finalizeActiveShiftVoucher() {
+        val voucherState = _uiState.value.shiftVoucher
+        val voucher = voucherState.voucher ?: return
+        if (voucherState.isFinalizing || voucher.status != ShiftVoucherStatus.OPEN) return
+        if (voucherState.items.isEmpty()) {
+            val message = "نمی‌توان حواله خالی را نهایی کرد."
+            _uiState.update {
+                it.copy(
+                    shiftVoucher = it.shiftVoucher.copy(error = message),
+                    errorMessage = message,
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                shiftVoucher = it.shiftVoucher.copy(isFinalizing = true, error = null),
+                errorMessage = null,
+            )
+        }
+        scope.launch {
+            repository.finalizeShiftVoucher(voucher.id).fold(
+                onSuccess = { finalized ->
+                    _uiState.update {
+                        it.copy(
+                            shiftVoucher = ShiftVoucherUiState(
+                                voucher = finalized,
+                                items = finalized.items,
+                                isLoading = false,
+                                isFinalizing = false,
+                                error = null,
+                            ),
+                            successMessage = "حواله شیفت با موفقیت نهایی و در دفتر انبار ثبت شد.",
+                        )
+                    }
+                    loadManagerData()
+                },
+                onFailure = { error ->
+                    val message = error.userMessage("ثبت نهایی حواله شیفت ناموفق بود.")
+                    _uiState.update {
+                        it.copy(
+                            shiftVoucher = it.shiftVoucher.copy(isFinalizing = false, error = message),
+                            errorMessage = message,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
     fun submitDispatch() {
         val draft = _uiState.value.supervisorDraft
         if (draft.isSubmitting || draft.restored || (storage != null && draft.context == null)) return
@@ -665,7 +896,7 @@ class PilotViewModel(
                     quantity - currentStock
                 }
                 MovementType.RESTOCK, MovementType.OPENING_BALANCE -> quantity
-                MovementType.WITHDRAWAL -> error("نوع تعدیل معتبر نیست.")
+                MovementType.WITHDRAWAL, MovementType.DISPATCH -> error("نوع تعدیل معتبر نیست.")
             }
             if (type != MovementType.OPENING_BALANCE && delta == 0.0) {
                 return@commitStockAdjustments "موجودی تغییر نکرده است"

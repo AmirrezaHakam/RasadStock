@@ -195,4 +195,50 @@ class SerializationTest {
         assertEquals(MovementType.OPENING_BALANCE, opening.movementType)
         assertEquals(0.0, opening.deltaBase)
     }
+
+    @Test
+    fun shiftVoucherAndDispatchMovementDecodeSnakeCase() {
+        val voucher = json.decodeFromString(
+            ShiftVoucher.serializer(),
+            """
+            {
+              "id": "v1",
+              "branch_id": "b1",
+              "shift_date": "2026-12-28",
+              "shift_type": "MORNING",
+              "status": "OPEN",
+              "created_by": "u1",
+              "items": [
+                {
+                  "id": "vi1",
+                  "voucher_id": "v1",
+                  "item_id": "item-milk",
+                  "qty_base": 1500.5
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(ShiftVoucherStatus.OPEN, voucher.status)
+        assertEquals(ShiftSlot.MORNING, voucher.shiftType)
+        assertEquals(1, voucher.items.size)
+        assertEquals(1500.5, voucher.items.single().qtyBase)
+
+        val dispatchMovement = json.decodeFromString(
+            StockMovementRecord.serializer(),
+            """
+            {
+              "id": "m-disp",
+              "item_id": "item-milk",
+              "batch_id": "v1",
+              "delta_base": -1500.5,
+              "movement_type": "DISPATCH",
+              "reported_by": "u1"
+            }
+            """.trimIndent(),
+        )
+        assertEquals(MovementType.DISPATCH, dispatchMovement.movementType)
+        assertEquals("v1", dispatchMovement.batchId)
+        assertEquals(-1500.5, dispatchMovement.deltaBase)
+    }
 }

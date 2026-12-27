@@ -1164,9 +1164,11 @@ private fun jalaliToGregorian(jy: Int, jm: Int, jd: Int): Triple<Int, Int, Int> 
 @Composable
 internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, refreshing: Boolean) {
     var lists by remember(branch) { mutableStateOf(emptyList<ShiftList>()) }
+    var movements by remember(branch) { mutableStateOf(emptyList<StockMovementRecord>()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
+    val historyEntries = remember(movements) { groupMovementsForHistory(movements) }
     var selectedPeriod by rememberSaveable(branch) { mutableStateOf(SummaryPeriod.SEVEN_DAYS) }
     val today = localShiftTime().date
     var customFrom by rememberSaveable(branch) {
@@ -1216,6 +1218,7 @@ internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, r
         loading = true
         val result = repository.shiftLists(branch)
         result.onSuccess { lists = it }
+        repository.getMovementHistory(limit = 100).onSuccess { movements = it }
         error = result.isFailure
         loading = false
     }
@@ -1324,6 +1327,150 @@ internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, r
                     is ShiftFeedEntry.MissingGap -> MissingShiftGapBanner(entry)
                 }
             }
+            if (historyEntries.isNotEmpty()) {
+                item(key = "movement-history-header") {
+                    Text(
+                        text = "تاریخچه حواله‌ها و گردش انبار",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                items(historyEntries, key = { it.key }) { entry ->
+                    when (entry) {
+                        is HistoryFeedEntry.ConsolidatedVoucher -> ConsolidatedVoucherHistoryCard(entry)
+                        is HistoryFeedEntry.SingleMovement -> SingleMovementHistoryRow(entry.movement)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConsolidatedVoucherHistoryCard(entry: HistoryFeedEntry.ConsolidatedVoucher) {
+    var expanded by remember(entry.batchId) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    val status = AppThemeTokens.statusColors
+
+    RasadCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(14.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = status.healthyContainer,
+                    contentColor = status.healthyContent,
+                ) {
+                    Text(
+                        text = "حواله تجمیعی",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+                Text(
+                    text = "${toPersianDigits(entry.totalLines.toString())} قلم",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(
+                        text = if (expanded) "بستن" else "جزئیات",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+            Text(
+                text = "کد حواله: ${entry.batchId.take(8)} • ${formatShiftDate(entry.createdAtIso.take(10))}",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurface,
+            )
+            Text(
+                text = "ثبت‌کننده: ${entry.reportedBy.take(8)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+            if (!entry.note.isNullOrBlank()) {
+                Text(
+                    text = entry.note.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            if (expanded) {
+                HorizontalDivider(color = surfaces.outline)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    entry.lines.forEach { line ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = line.itemName.ifBlank { line.itemId },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "${toPersianDigits(formatQuantity(kotlin.math.abs(line.deltaBase)))}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = status.criticalContent,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SingleMovementHistoryRow(movement: StockMovementRecord) {
+    val colors = MaterialTheme.colorScheme
+    val status = AppThemeTokens.statusColors
+    val isNegative = movement.deltaBase < 0.0
+
+    RasadCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = movement.itemName.ifBlank { movement.itemId },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = "${movement.movementType.toPersianLabel()} • ${formatShiftDate(movement.createdAtIso.orEmpty().take(10))}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = "${if (isNegative) "-" else "+"}${toPersianDigits(formatQuantity(kotlin.math.abs(movement.deltaBase)))}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (isNegative) status.criticalContent else status.healthyContent,
+            )
         }
     }
 }

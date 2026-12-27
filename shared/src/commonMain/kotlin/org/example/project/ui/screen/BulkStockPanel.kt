@@ -91,7 +91,7 @@ private fun BulkStockControls(state: BulkStockState, isAdjusting: Boolean, actio
                         MovementType.AUDIT -> "شمارش انبار"
                         MovementType.RESTOCK -> "شارژ گروهی"
                         MovementType.OPENING_BALANCE -> "موجودی اولیه"
-                        MovementType.WITHDRAWAL -> it.toPersianLabel()
+                        MovementType.WITHDRAWAL, MovementType.DISPATCH -> it.toPersianLabel()
                     }
                 },
                 onSelect = { if (enabled) actions.edit(state.text, it) },

@@ -8,6 +8,9 @@ enum class MovementType {
     @SerialName("WITHDRAWAL")
     WITHDRAWAL,
 
+    @SerialName("DISPATCH")
+    DISPATCH,
+
     @SerialName("RESTOCK")
     RESTOCK,
 
@@ -20,6 +23,7 @@ enum class MovementType {
 
 fun MovementType.toPersianLabel(): String = when (this) {
     MovementType.WITHDRAWAL -> "خروج انبار"
+    MovementType.DISPATCH -> "حواله انبار"
     MovementType.RESTOCK -> "شارژ انبار"
     MovementType.AUDIT -> "شمارش انبار"
     MovementType.OPENING_BALANCE -> "موجودی اولیه"
@@ -40,6 +44,7 @@ data class StockMovementRecord(
     @SerialName("item_id") val itemId: String,
     @SerialName("item_name") val itemName: String = "",
     @SerialName("dispatch_id") val dispatchId: String? = null,
+    @SerialName("batch_id") val batchId: String? = null,
     @SerialName("delta_base") val deltaBase: Double,
     @SerialName("movement_type") val movementType: MovementType,
     @SerialName("reported_by") val reportedBy: String,

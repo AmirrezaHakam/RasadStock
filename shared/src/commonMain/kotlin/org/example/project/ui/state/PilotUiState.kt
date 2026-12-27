@@ -7,6 +7,8 @@ import org.example.project.domain.model.CatalogImportPreview
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ReorderSummaryItem
+import org.example.project.domain.model.ShiftVoucher
+import org.example.project.domain.model.ShiftVoucherItem
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.model.UserProfile
@@ -126,6 +128,14 @@ data class AdminInventoryActions(
     val onCommitImport: () -> Unit,
 )
 
+data class ShiftVoucherUiState(
+    val voucher: ShiftVoucher? = null,
+    val items: List<ShiftVoucherItem> = emptyList(),
+    val isLoading: Boolean = false,
+    val isFinalizing: Boolean = false,
+    val error: String? = null,
+)
+
 data class PilotUiState(
     val auth: AuthState = AuthState.LoggedOut,
     val isDemoMode: Boolean = false,
@@ -136,6 +146,7 @@ data class PilotUiState(
     val isCatalogLoading: Boolean = false,
     val catalogError: String? = null,
     val supervisorDraft: SupervisorDraftState = SupervisorDraftState(),
+    val shiftVoucher: ShiftVoucherUiState = ShiftVoucherUiState(),
     val manager: ManagerDashboardState = ManagerDashboardState(),
     val admin: AdminInventoryState = AdminInventoryState(),
     val openInDispatchMode: Boolean = false,
