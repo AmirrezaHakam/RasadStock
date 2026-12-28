@@ -35,6 +35,7 @@ import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.MovementType
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UserRole
+import org.example.project.ui.screen.filterAdminItems
 import org.example.project.ui.screen.filterManagerSummary
 import org.example.project.ui.screen.managerCategoryOptions
 import org.example.project.ui.state.AuthState
@@ -46,6 +47,20 @@ import org.example.project.ui.state.userMessage
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PilotViewModelTest {
+
+    @Test
+    fun adminSearchMatchesNamesAndCategoriesWithoutChangingItems() {
+        val milk = CatalogItem("1", "شیر کاکائو", "نوشیدنی‌ها", "لیتر", branchId = "branch")
+        val tea = CatalogItem("2", "Tea 12", "نوشیدنی گرم", "بسته", branchId = "branch")
+        val items = listOf(milk, tea)
+        assertEquals(listOf(milk), filterAdminItems(items, " شير كا "))
+        assertEquals(listOf(milk), filterAdminItems(items, "نوشیدنی ها"))
+        assertEquals(listOf(milk), filterAdminItems(items, "نوشیدنیها"))
+        assertEquals(listOf(tea), filterAdminItems(items, "TEA ۱۲"))
+        assertEquals(items, filterAdminItems(items, "نوشيدني"))
+        assertEquals(emptyList(), filterAdminItems(items, "قهوه"))
+        assertEquals(items, filterAdminItems(items, "  "))
+    }
 
     @Test
     fun demoLoginSignsInSupervisorAndLoadsCatalog() = runTest {

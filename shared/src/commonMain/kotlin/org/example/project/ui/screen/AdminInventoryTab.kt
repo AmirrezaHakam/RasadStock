@@ -58,6 +58,7 @@ import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.util.UnitPresetValidationResult
 import org.example.project.domain.util.formatConversionQuantity
 import org.example.project.domain.util.formatQuantity
+import org.example.project.domain.util.normalizeSearchText
 import org.example.project.domain.util.presetDefinitionPreviewText
 import org.example.project.domain.util.sortedPresets
 import org.example.project.domain.util.toPersianDigits
@@ -72,8 +73,17 @@ import org.example.project.ui.state.AdminInventoryActions
 import org.example.project.ui.state.AdminInventoryState
 import org.example.project.ui.state.CatalogEditorState
 
+internal fun filterAdminItems(items: List<CatalogItem>, query: String): List<CatalogItem> {
+    fun searchKey(text: String) = normalizeSearchText(text).filterNot { it.isWhitespace() || it == '\u200C' }
+    val key = searchKey(query)
+    if (key.isEmpty()) return items
+    return items.filter { key in searchKey(it.name) || key in searchKey(it.category) }
+}
+
 @Composable
 internal fun AdminInventoryTab(
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
     admin: AdminInventoryState,
     actions: AdminInventoryActions,
     bulkStockActions: BulkStockActions,
@@ -83,6 +93,7 @@ internal fun AdminInventoryTab(
     supervisorDirectory: @Composable () -> Unit,
 ) {
     var pickerMessage by remember { mutableStateOf<String?>(null) }
+    val visibleItems = remember(admin.items, searchQuery) { filterAdminItems(admin.items, searchQuery) }
 
     LazyColumn(
         modifier = Modifier
@@ -192,6 +203,8 @@ internal fun AdminInventoryTab(
             )
         }
 
+        item { CatalogSearchField(searchQuery, onSearchChange) }
+
         if (admin.isLoading && admin.items.isEmpty()) {
             items(3) {
                 RasadCard(modifier = Modifier.fillMaxWidth()) {
@@ -209,6 +222,22 @@ internal fun AdminInventoryTab(
                     }
                 }
             }
+        } else if (searchQuery.isNotBlank() && visibleItems.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "کالایی با این جستجو پیدا نشد.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { onSearchChange("") }) {
+                        Text("پاک کردن جستجو")
+                    }
+                }
+            }
         } else if (admin.items.isEmpty()) {
             item {
                 RasadCard(modifier = Modifier.fillMaxWidth()) {
@@ -222,7 +251,7 @@ internal fun AdminInventoryTab(
                 }
             }
         } else if (isCompact) {
-            items(admin.items, key = { it.id }) { item ->
+            items(visibleItems, key = { it.id }) { item ->
                 AdminItemCard(
                     item = item,
                     isToggling = admin.togglingItemId == item.id,
@@ -231,7 +260,7 @@ internal fun AdminInventoryTab(
             }
         } else {
             adminItemsTable(
-                items = admin.items,
+                items = visibleItems,
                 togglingItemId = admin.togglingItemId,
                 actions = actions,
             )

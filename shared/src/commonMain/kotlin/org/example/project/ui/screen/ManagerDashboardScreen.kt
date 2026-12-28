@@ -203,6 +203,7 @@ fun ManagerDashboardScreen(
     itemAliases: Map<String, List<String>> = emptyMap(),
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(0) }
+    var adminSearchQuery by rememberSaveable(activeBranchId) { mutableStateOf("") }
     var showAccountSheet by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -318,6 +319,8 @@ fun ManagerDashboardScreen(
                     )
 
                     else -> AdminInventoryTab(
+                        searchQuery = adminSearchQuery,
+                        onSearchChange = { adminSearchQuery = it },
                         supervisorDirectory = supervisorDirectory,
                         admin = admin,
                         actions = adminActions,
