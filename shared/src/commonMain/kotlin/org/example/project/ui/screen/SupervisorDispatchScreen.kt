@@ -89,10 +89,13 @@ import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ShiftSlot
 import org.example.project.domain.model.ShiftVoucherStatus
 import org.example.project.domain.model.UnitPreset
+import org.example.project.domain.util.conversionPreviewText
+import org.example.project.domain.util.convertToBaseQuantity
 import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.util.formatShiftDate
 import org.example.project.domain.util.localShiftTime
 import org.example.project.domain.util.parsePositiveNumber
+import org.example.project.domain.util.sortedPresets
 import org.example.project.domain.util.toPersianDigits
 import org.example.project.theme.AppThemeTokens
 import org.example.project.theme.LocalIsDarkTheme
@@ -691,12 +694,8 @@ private fun CatalogWorkspaceColumn(
                             onCustomValueChange = { customInputs[item.id] = it },
                             onAddPreset = { preset -> onAddPreset(item, preset) },
                             onAddOne = { onAddCustom(item, "1") },
-                            onAddCustom = {
-                                val raw = customInputs[item.id].orEmpty().ifBlank { "1" }
-                                onAddCustom(item, raw)
-                                if (parsePositiveNumber(raw) != null) {
-                                    customInputs[item.id] = ""
-                                }
+                            onAddCustom = { baseQtyRaw ->
+                                onAddCustom(item, baseQtyRaw)
                             },
                             onDecreaseQuantity = { onDecreaseQuantity(item.id) },
                             onRemoveFromDraft = { onRemoveDraftLine(item.id) },
@@ -718,12 +717,8 @@ private fun CatalogWorkspaceColumn(
                     onCustomValueChange = { customInputs[item.id] = it },
                     onAddPreset = { preset -> onAddPreset(item, preset) },
                     onAddOne = { onAddCustom(item, "1") },
-                    onAddCustom = {
-                        val raw = customInputs[item.id].orEmpty().ifBlank { "1" }
-                        onAddCustom(item, raw)
-                        if (parsePositiveNumber(raw) != null) {
-                            customInputs[item.id] = ""
-                        }
+                    onAddCustom = { baseQtyRaw ->
+                        onAddCustom(item, baseQtyRaw)
                     },
                     onDecreaseQuantity = { onDecreaseQuantity(item.id) },
                     onRemoveFromDraft = { onRemoveDraftLine(item.id) },
@@ -884,7 +879,7 @@ private fun CatalogItemCard(
     customValue: String,
     onCustomValueChange: (String) -> Unit,
     onAddPreset: (UnitPreset) -> Unit,
-    onAddCustom: () -> Unit,
+    onAddCustom: (String) -> Unit,
     onAddOne: () -> Unit,
     onRemoveFromDraft: () -> Unit,
     onDecreaseQuantity: () -> Unit,
@@ -897,6 +892,16 @@ private fun CatalogItemCard(
     val haptics = LocalHapticFeedback.current
     var feedbackTick by remember(item.id) { mutableStateOf(0) }
     var showAddedFeedback by remember(item.id) { mutableStateOf(false) }
+    val sortedPresets = remember(item.presets) { item.presets.sortedPresets() }
+    var useBaseUnit by remember(item.id) { mutableStateOf(false) }
+    var selectedPresetId by remember(item.id) { mutableStateOf<String?>(null) }
+    val selectedPreset = if (sortedPresets.isEmpty() || useBaseUnit) {
+        null
+    } else {
+        sortedPresets.firstOrNull { it.id == selectedPresetId } ?: sortedPresets.first()
+    }
+    val activeUnitLabel = selectedPreset?.label ?: item.baseUnit
+    val previewText = conversionPreviewText(customValue, selectedPreset, item.baseUnit)
 
     LaunchedEffect(feedbackTick) {
         if (feedbackTick > 0) {
@@ -1003,40 +1008,30 @@ private fun CatalogItemCard(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (item.presets.isNotEmpty()) {
+                if (sortedPresets.isNotEmpty()) {
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        item.presets.forEach { preset ->
-                            Surface(
+                        sortedPresets.forEach { preset ->
+                            val isSelected = selectedPreset?.id == preset.id
+                            UnitSelectorChip(
+                                label = preset.label,
+                                selected = isSelected,
                                 enabled = editable,
                                 onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    feedbackTick++
-                                    onAddPreset(preset)
+                                    useBaseUnit = false
+                                    selectedPresetId = preset.id
                                 },
-                                shape = RoundedCornerShape(8.dp),
-                                color = surfaces.card,
-                                contentColor = colors.onSurface,
-                                border = BorderStroke(1.dp, controlBorder),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .heightIn(min = 44.dp)
-                                        .padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = "+ ${preset.label}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
+                            )
                         }
+                        UnitSelectorChip(
+                            label = item.baseUnit,
+                            selected = selectedPreset == null,
+                            enabled = editable,
+                            onClick = { useBaseUnit = true },
+                        )
                     }
                 }
 
@@ -1050,11 +1045,15 @@ private fun CatalogItemCard(
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             feedbackTick++
-                            onAddOne()
+                            if (selectedPreset != null) {
+                                onAddPreset(selectedPreset)
+                            } else {
+                                onAddOne()
+                            }
                         },
                         modifier = Modifier
                             .size(48.dp)
-                            .semantics { contentDescription = "افزودن یک ${item.baseUnit}" },
+                            .semantics { contentDescription = "افزودن یک $activeUnitLabel" },
                         shape = RoundedCornerShape(12.dp),
                         color = colors.primary,
                         contentColor = colors.onPrimary,
@@ -1077,11 +1076,16 @@ private fun CatalogItemCard(
                                 IconButton(
                                     enabled = editable,
                                     onClick = {
-                                        if (parsePositiveNumber(customValue) != null) {
+                                        val entered = parsePositiveNumber(customValue)
+                                        if (entered != null) {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             feedbackTick++
+                                            val baseQty = convertToBaseQuantity(entered, selectedPreset)
+                                            onAddCustom(baseQty.toString())
+                                            onCustomValueChange("")
+                                        } else {
+                                            onAddCustom(customValue)
                                         }
-                                        onAddCustom()
                                     },
                                     modifier = Modifier.size(44.dp),
                                 ) {
@@ -1096,7 +1100,7 @@ private fun CatalogItemCard(
                         } else null,
                         placeholder = {
                             Text(
-                                text = "مقدار (${item.baseUnit})",
+                                text = "مقدار ($activeUnitLabel)",
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1155,7 +1159,52 @@ private fun CatalogItemCard(
                         }
                     }
                 }
+
+                if (previewText != null) {
+                    Text(
+                        text = previewText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun UnitSelectorChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppThemeTokens.surfaceColors
+    Surface(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) colors.primary else surfaces.card,
+        contentColor = if (selected) colors.onPrimary else colors.onSurface,
+        border = if (selected) null else BorderStroke(1.dp, dispatchControlBorder()),
+    ) {
+        Box(
+            modifier = Modifier
+                .heightIn(min = 40.dp)
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+            )
         }
     }
 }
