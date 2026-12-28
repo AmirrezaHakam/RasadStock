@@ -28,6 +28,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import org.example.project.data.FakeInventoryRepository
 import org.example.project.data.InventoryRepository
+import org.example.project.data.UncertainFinalization
 import org.example.project.data.voucherDiagnostic
 import org.example.project.domain.model.ActiveShiftContext
 import org.example.project.domain.model.DispatchDraftLine
@@ -37,6 +38,7 @@ import org.example.project.domain.model.ShiftVoucherItem
 import org.example.project.domain.model.ShiftVoucherStatus
 import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.util.HistoryFeedEntry
+import org.example.project.domain.util.StockAdjustment
 import org.example.project.domain.util.ShiftFeedEntry
 import org.example.project.domain.util.buildShiftCsv
 import org.example.project.domain.util.buildShiftFeedTimeline
@@ -278,6 +280,34 @@ class PilotViewModelTest {
     }
 
     @Test
+    fun dispatchWithoutDraftStorageKeepsItsIdAfterLostAcknowledgment() = runTest {
+        val backing = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_STAFF)
+        val ids = mutableListOf<String?>()
+        val repo = object : InventoryRepository by backing {
+            override suspend fun submitShiftDispatch(
+                shiftLabel: String, note: String?, lines: List<DispatchDraftLine>,
+                context: ActiveShiftContext?, requestId: String?,
+            ): Result<String> {
+                ids += requestId
+                val result = backing.submitShiftDispatch(shiftLabel, note, lines, context, requestId)
+                return if (ids.size == 1) Result.failure(Exception("timeout")) else result
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = vm.uiState.value.catalog.first { it.id == "item-beans" }
+        vm.addPresetToDraft(item, item.presets.first())
+        repeat(2) {
+            vm.submitDispatch()
+            advanceUntilIdle()
+        }
+        val id = assertNotNull(ids.first())
+        assertEquals(listOf<String?>(id, id), ids)
+        assertEquals(id, backing.getRecentDispatches().getOrThrow().single().id)
+        assertEquals(1, backing.getMovementHistory().getOrThrow().count { it.dispatchId == id })
+    }
+
+    @Test
     fun managerAuditSetsExactStockForSurplusDeficitAndUnchangedCount() = runTest {
         val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
         val vm = PilotViewModel(repo, this)
@@ -337,6 +367,73 @@ class PilotViewModelTest {
 
         assertEquals("موجودی پس از پیش‌نمایش تغییر کرده است. دوباره پیش‌نمایش بگیرید.", vm.uiState.value.errorMessage)
         assertEquals(original + 4.0, repo.getReorderSummary().getOrThrow().single { it.itemId == item.id }.currentStock)
+    }
+
+    @Test
+    fun timedOutRestockReusesMovementUntilAcknowledged() = runTest {
+        val backing = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val attempts = mutableListOf<StockAdjustment>()
+        val repo = object : InventoryRepository by backing {
+            override suspend fun recordManagerAdjustments(
+                branchId: String, type: MovementType, adjustments: List<StockAdjustment>,
+            ): Result<Unit> {
+                attempts += adjustments.single()
+                backing.recordManagerAdjustments(branchId, type, adjustments).getOrThrow()
+                return if (attempts.size == 1) Result.failure(Exception("timeout")) else Result.success(Unit)
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        fun stock() = assertNotNull(vm.uiState.value.manager.reorderSummary.single { it.itemId == "item-milk" }.currentStock)
+        val before = stock()
+        vm.submitAdjustment("item-milk", "۱۰", MovementType.RESTOCK, "خرید")
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.errorMessage)
+        vm.submitAdjustment("item-milk", "10", MovementType.RESTOCK, "خرید")
+        advanceUntilIdle()
+        assertEquals(2, attempts.size)
+        assertEquals(attempts.first(), attempts.last())
+        assertEquals(1, backing.getMovementHistory().getOrThrow().count { it.id == attempts.first().id })
+        assertEquals(before + 10.0, stock())
+        vm.submitAdjustment("item-milk", "10", MovementType.RESTOCK, "خرید")
+        advanceUntilIdle()
+        assertTrue(attempts.last().id != attempts.first().id)
+        assertEquals(before + 20.0, stock())
+    }
+
+    @Test
+    fun auditRetryKeepsOriginalDeltaAndAbandonReleasesPendingOperation() = runTest {
+        val backing = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val attempts = mutableListOf<StockAdjustment>()
+        val repo = object : InventoryRepository by backing {
+            override suspend fun recordManagerAdjustments(
+                branchId: String, type: MovementType, adjustments: List<StockAdjustment>,
+            ): Result<Unit> {
+                attempts += adjustments.single()
+                return Result.failure(Exception("offline"))
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val stock = assertNotNull(vm.uiState.value.manager.reorderSummary.single { it.itemId == "item-milk" }.currentStock)
+        vm.submitAdjustment("item-milk", (stock + 10).toString(), MovementType.AUDIT, null)
+        advanceUntilIdle()
+        val pending = assertNotNull(vm.uiState.value.manager.pendingAdjustment)
+        backing.recordManagerAdjustment("item-milk", 4.0, MovementType.RESTOCK, null).getOrThrow()
+        vm.submitAdjustment("item-milk", "2", MovementType.RESTOCK, null)
+        vm.retryAdjustment(pending)
+        vm.retryAdjustment(pending)
+        advanceUntilIdle()
+        assertEquals(10.0, pending.movement.delta)
+        assertEquals(listOf(pending.movement, pending.movement), attempts)
+        vm.abandonAdjustment(pending)
+        assertNull(vm.uiState.value.manager.pendingAdjustment)
+        vm.retryAdjustment(pending)
+        vm.submitAdjustment("item-milk", "2", MovementType.RESTOCK, null)
+        advanceUntilIdle()
+        assertEquals(3, attempts.size)
+        assertTrue(attempts.last().id != pending.movement.id)
+        assertEquals(2.0, attempts.last().delta)
     }
 
     @Test
@@ -1429,6 +1526,83 @@ class PilotViewModelTest {
         advanceUntilIdle()
         assertEquals(2.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
         assertEquals(0, vm.uiState.value.shiftVoucher.pendingVoucherWrites)
+    }
+
+    @Test
+    fun committedFinalizeWithLostReadLocksUntilReconciledById() = runTest {
+        val backing = FakeInventoryRepository.createDemo(UserRole.STAFF)
+        val reads = mutableListOf<String>()
+        var finalizations = 0
+        val repo = object : InventoryRepository by backing {
+            override suspend fun finalizeShiftVoucher(voucherId: String): Result<ShiftVoucher> {
+                finalizations++
+                backing.finalizeShiftVoucher(voucherId).getOrThrow()
+                return Result.failure(UncertainFinalization(Exception("item read timeout")))
+            }
+
+            override suspend fun getShiftVoucherById(voucherId: String): Result<ShiftVoucher> {
+                reads += voucherId
+                return if (reads.size == 1) Result.failure(Exception("offline"))
+                else backing.getShiftVoucherById(voucherId)
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = vm.syrup()
+        vm.addPresetToVoucher(item, item.presets.first())
+        advanceUntilIdle()
+        val original = assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        vm.finalizeActiveShiftVoucher()
+        advanceUntilIdle()
+        repeat(2) {
+            val locked = vm.uiState.value.shiftVoucher
+            assertTrue(locked.needsReload)
+            assertFalse(locked.canEditQuantities(null))
+            assertEquals(original.items, locked.items)
+            assertTrue(locked.error.orEmpty().contains("بررسی"))
+            vm.removeVoucherItem(item.id)
+            vm.finalizeActiveShiftVoucher()
+            vm.loadActiveShiftVoucher()
+            advanceUntilIdle()
+        }
+        assertEquals(listOf(original.id, original.id), reads)
+        assertEquals(1, finalizations)
+        val resolved = vm.uiState.value.shiftVoucher
+        assertEquals(ShiftVoucherStatus.FINALIZED, resolved.voucher?.status)
+        assertFalse(resolved.needsReload)
+        assertNull(resolved.error)
+        assertFalse(resolved.canEditQuantities(null))
+        assertEquals(1, backing.getMovementHistory().getOrThrow().count { it.batchId == original.id })
+    }
+
+    @Test
+    fun uncertainFinalizeRequiresOpenReadButCleanRejectionDoesNot() = runTest {
+        val backing = FakeInventoryRepository.createDemo(UserRole.STAFF)
+        var calls = 0
+        val repo = object : InventoryRepository by backing {
+            override suspend fun finalizeShiftVoucher(voucherId: String): Result<ShiftVoucher> {
+                calls++
+                return if (calls == 1) Result.failure(UncertainFinalization(Exception("timeout")))
+                else Result.failure(IllegalStateException("ثبت حواله رد شد."))
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = vm.syrup()
+        vm.addPresetToVoucher(item, item.presets.first())
+        advanceUntilIdle()
+        vm.finalizeActiveShiftVoucher()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.shiftVoucher.canEditQuantities(null))
+        vm.loadActiveShiftVoucher()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.shiftVoucher.canEditQuantities(null))
+        assertEquals(1, calls)
+        vm.finalizeActiveShiftVoucher()
+        advanceUntilIdle()
+        assertEquals(2, calls)
+        assertTrue(vm.uiState.value.shiftVoucher.canEditQuantities(null))
+        assertEquals("ثبت حواله رد شد.", vm.uiState.value.shiftVoucher.error)
     }
 
     @Test

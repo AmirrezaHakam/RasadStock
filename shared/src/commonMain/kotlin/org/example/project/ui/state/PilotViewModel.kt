@@ -30,6 +30,7 @@ import kotlinx.datetime.LocalDate
 import org.example.project.config.AppBuildConfig
 import org.example.project.data.FakeInventoryRepository
 import org.example.project.data.InventoryRepository
+import org.example.project.data.UncertainFinalization
 import org.example.project.data.RemoteFailure
 import org.example.project.data.remoteFailure
 import org.example.project.domain.model.CatalogItem
@@ -55,6 +56,7 @@ import org.example.project.domain.util.toPersianDigits
 import org.example.project.domain.util.validateUnitPresetInput
 
 private const val INVALID_QUANTITY = "مقدار وارد شده معتبر نیست یا خارج از محدوده است."
+private const val CHECK_FINALIZATION = "نتیجه ثبت نهایی مشخص نیست. برای ادامه، وضعیت حواله را دوباره بررسی کنید."
 private const val NETWORK_ERROR_MESSAGE = "ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید."
 private const val SESSION_EXPIRED_MESSAGE = "نشست کاربری شما منقضی شد. لطفاً دوباره وارد شوید."
 private val NETWORK_HINTS = listOf(
@@ -92,6 +94,15 @@ class PilotViewModel(
     private var requestId: String? = null
     private val voucherGeneration = MutableStateFlow(0L)
     private val voucherWrites = Mutex()
+    // Keep retries private across reauthentication and branch changes within this ViewModel.
+    private val pendingAdjustments = MutableStateFlow<Map<Pair<String, String>, PendingAdjustment>>(emptyMap())
+
+    private fun UserSession.adjustmentKey() = profile.id to checkNotNull(activeBranchId)
+
+    private fun managerState(session: UserSession) = ManagerDashboardState(
+        pendingAdjustment = if (session.isAdmin && session.activeBranchId != null)
+            pendingAdjustments.value[session.adjustmentKey()] else null,
+    )
 
     // Keep an interrupted editor private while the login screen is visible.
     private data class InterruptedVoucher(
@@ -256,6 +267,7 @@ class PilotViewModel(
                 active.copy(
                     request = request.copy(generation = voucherGeneration.updateAndGet { it + 1 }),
                     isLoading = false, isFinalizing = false, pendingVoucherWrites = 0, needsReload = true,
+                    finalizationUncertain = active.isFinalizing || active.finalizationUncertain,
                 ),
                 requestId,
             )
@@ -368,7 +380,7 @@ class PilotViewModel(
                             errorMessage = null,
                             supervisorDraft = resume?.draft ?: SupervisorDraftState(),
                             shiftVoucher = resume?.active ?: ShiftVoucherUiState(),
-                            manager = ManagerDashboardState(),
+                            manager = managerState(session),
                             admin = AdminInventoryState(),
                         )
                     }
@@ -493,7 +505,7 @@ class PilotViewModel(
                             catalog = emptyList(),
                             supervisorDraft = SupervisorDraftState(),
                             shiftVoucher = ShiftVoucherUiState(),
-                            manager = ManagerDashboardState(),
+                            manager = managerState(updated),
                             admin = AdminInventoryState(),
                         )
                     }
@@ -630,6 +642,8 @@ class PilotViewModel(
     }
 
     fun clearDraft() {
+        if (_uiState.value.supervisorDraft.isSubmitting) return
+        requestId = null
         _uiState.update { it.copy(supervisorDraft = SupervisorDraftState(shiftLabel = it.supervisorDraft.shiftLabel)) }
     }
 
@@ -689,7 +703,10 @@ class PilotViewModel(
             // its result before enabling edits, without replaying the quantity change.
             if (loading.needsReload && loading.voucher != null) voucherWrites.withLock { }
             if (!_uiState.value.matchesRequest(request)) return@launch
-            val result = repository.getOrCreateOpenShiftVoucher(
+            val reconciling = loading.finalizationUncertain
+            val result = if (reconciling) {
+                repository.getShiftVoucherById(checkNotNull(loading.voucher).id)
+            } else repository.getOrCreateOpenShiftVoucher(
                 request.branchId, request.date, request.slot,
                 _uiState.value.supervisorDraft.note.trim().ifBlank { null },
             )
@@ -698,19 +715,33 @@ class PilotViewModel(
                 val voucher = result.getOrNull()?.takeIf {
                     request.matches(it) && (loading.voucher == null || loading.voucher.id == it.id)
                 }
-                val message = if (voucher == null) {
+                val message = if (reconciling && voucher == null) CHECK_FINALIZATION
+                else if (voucher == null) {
                     result.exceptionOrNull()?.userMessage("دریافت حواله فعال شیفت ناموفق بود.")
                         ?: "حواله با شیفت انتخابی مطابقت ندارد."
                 } else null
-                state.copy(shiftVoucher = loading.copy(
+                val updated = loading.copy(
                     voucher = voucher ?: loading.voucher,
                     items = voucher?.items ?: loading.items,
                     isLoading = false,
                     needsReload = voucher == null,
+                    finalizationUncertain = reconciling && voucher == null,
                     quantityEdits = loading.quantityEdits ?: voucher?.let { QuantityEdits() },
                     error = message,
-                ))
+                )
+                if (!reconciling) state.copy(shiftVoucher = updated)
+                else state.copy(
+                    shiftVoucher = updated,
+                    errorMessage = message,
+                    successMessage = when (voucher?.status) {
+                        ShiftVoucherStatus.FINALIZED -> "ثبت نهایی حواله تأیید شد."
+                        ShiftVoucherStatus.OPEN -> "حواله هنوز باز است. می‌توانید ثبت نهایی را دوباره انجام دهید."
+                        null -> null
+                    },
+                )
             }
+            if (reconciling && _uiState.value.ownsVoucher(loading) &&
+                _uiState.value.shiftVoucher.voucher?.status == ShiftVoucherStatus.FINALIZED) loadManagerData()
         }
     }
 
@@ -832,17 +863,26 @@ class PilotViewModel(
         scope.launch {
             if (!_uiState.value.ownsVoucher(owner)) return@launch
             val voucher = checkNotNull(owner.voucher)
-            val result = repository.finalizeShiftVoucher(voucher.id)
+            val result = voucherWrites.withLock {
+                if (!_uiState.value.ownsVoucher(owner)) return@launch
+                repository.finalizeShiftVoucher(voucher.id)
+            }
             val finalized = result.getOrNull()?.takeIf {
                 it.id == voucher.id && owner.request?.matches(it) == true && it.status == ShiftVoucherStatus.FINALIZED
             }
             _uiState.update { state ->
                 if (!state.ownsVoucher(owner)) return@update state
                 if (finalized == null) {
-                    val message = result.exceptionOrNull()?.userMessage("ثبت نهایی حواله شیفت ناموفق بود.")
-                        ?: "حواله نهایی با شیفت انتخابی مطابقت ندارد."
+                    val failure = result.exceptionOrNull()
+                    val uncertain = failure == null || failure is UncertainFinalization
+                    val message = if (uncertain) CHECK_FINALIZATION
+                        else failure.userMessage("ثبت نهایی حواله شیفت ناموفق بود.")
                     state.copy(
-                        shiftVoucher = owner.copy(isFinalizing = false, error = message),
+                        shiftVoucher = owner.copy(
+                            isFinalizing = false, error = message,
+                            needsReload = uncertain, finalizationUncertain = uncertain,
+                        ),
+                        successMessage = null,
                         errorMessage = message,
                     )
                 } else {
@@ -861,11 +901,11 @@ class PilotViewModel(
         val draft = _uiState.value.supervisorDraft
         if (draft.isSubmitting || draft.restored || (storage != null && draft.context == null)) return
         val submittedRecords = records
-        val submittedId = requestId
         if (draft.draftLines.isEmpty()) {
             _uiState.update { it.copy(errorMessage = "پیش‌نویس حواله خالی است.") }
             return
         }
+        val submittedId = requestId ?: Uuid.random().toString().also { requestId = it }
         _uiState.update { it.copy(supervisorDraft = it.supervisorDraft.copy(isSubmitting = true), errorMessage = null) }
         scope.launch {
             repository.submitShiftDispatch(
@@ -877,9 +917,9 @@ class PilotViewModel(
             ).fold(
                 onSuccess = { dispatchId ->
                     val cleared = runCatching {
-                        if (submittedRecords?.draft()?.requestId == submittedId) submittedRecords?.clearDraft()
+                        if (submittedRecords?.draft()?.requestId == submittedId) submittedRecords.clearDraft()
                     }
-                    if (records !== submittedRecords) return@fold
+                    if (records !== submittedRecords || requestId != submittedId) return@fold
                     requestId = null
                     val now = localShiftTime()
                     val today = now.date.toString()
@@ -978,7 +1018,16 @@ class PilotViewModel(
             _uiState.update { it.copy(errorMessage = "مقدار تعدیل معتبر نیست.", successMessage = null) }
             return
         }
-        commitStockAdjustments { branch ->
+        val normalizedNote = note?.trim()?.ifBlank { null }
+        val pending = _uiState.value.manager.pendingAdjustment
+        if (pending != null) {
+            if (pending.type == type && pending.quantity == quantity &&
+                pending.movement.itemId == itemId && pending.movement.note == normalizedNote
+            ) retryAdjustment(pending)
+            else _uiState.update { it.copy(errorMessage = "ابتدا وضعیت تعدیل قبلی را مشخص کنید.") }
+            return
+        }
+        commitStockAdjustments { session ->
             val delta = when (type) {
                 MovementType.AUDIT -> {
                     val current = repository.getReorderSummary().getOrThrow().firstOrNull { it.itemId == itemId }
@@ -993,11 +1042,43 @@ class PilotViewModel(
             if (type != MovementType.OPENING_BALANCE && delta == 0.0) {
                 return@commitStockAdjustments "موجودی تغییر نکرده است"
             }
-            val adjustment = StockAdjustment(Uuid.random().toString(), itemId, delta, note?.trim()?.ifBlank { null })
-            repository.recordManagerAdjustments(branch, type, listOf(adjustment)).getOrThrow()
-            if (type == MovementType.OPENING_BALANCE) "موجودی اولیه با موفقیت ثبت شد."
-            else "تعدیل موجودی با موفقیت ثبت شد."
+            val movement = StockAdjustment(Uuid.random().toString(), itemId, delta, normalizedNote)
+            val operation = PendingAdjustment(type, quantity, movement)
+            _uiState.update {
+                check((it.auth as? AuthState.Authenticated)?.session == session && it.manager.isAdjusting)
+                it.copy(manager = it.manager.copy(pendingAdjustment = operation))
+            }
+            pendingAdjustments.update { it + (session.adjustmentKey() to operation) }
+            writeAdjustment(session, operation)
         }
+    }
+
+    fun retryAdjustment(pending: PendingAdjustment) {
+        commitStockAdjustments(retry = pending) { session -> writeAdjustment(session, pending) }
+    }
+
+    fun abandonAdjustment(pending: PendingAdjustment) {
+        val state = _uiState.value
+        val session = (state.auth as? AuthState.Authenticated)?.session ?: return
+        _uiState.update {
+            if (it.auth != state.auth || it.manager.isAdjusting || it.manager.pendingAdjustment != pending) return
+            it.copy(manager = it.manager.copy(pendingAdjustment = null), errorMessage = null)
+        }
+        forgetAdjustment(session, pending)
+    }
+
+    private fun forgetAdjustment(session: UserSession, pending: PendingAdjustment) {
+        val key = session.adjustmentKey()
+        pendingAdjustments.update { if (it[key] == pending) it - key else it }
+    }
+
+    private suspend fun writeAdjustment(session: UserSession, pending: PendingAdjustment): String {
+        repository.recordManagerAdjustments(
+            checkNotNull(session.activeBranchId), pending.type, listOf(pending.movement),
+        ).getOrThrow()
+        forgetAdjustment(session, pending)
+        return if (pending.type == MovementType.OPENING_BALANCE) "موجودی اولیه با موفقیت ثبت شد."
+        else "تعدیل موجودی با موفقیت ثبت شد."
     }
 
     fun editBulkStock(text: String, type: MovementType) {
@@ -1048,36 +1129,40 @@ class PilotViewModel(
     fun commitBulkStock() {
         val stock = _uiState.value.admin.bulkStock
         val preview = stock.preview?.takeIf { it.canCommit } ?: return
-        commitStockAdjustments(resetBulk = true) { branch ->
+        commitStockAdjustments(resetBulk = true) { session ->
             if (stock.type == MovementType.AUDIT) {
                 val balances = repository.getReorderSummary().getOrThrow().associateBy { it.itemId }
                 check(preview.rows.all { balances[it.item?.id]?.currentStock == it.currentStock }) {
                     "موجودی پس از پیش‌نمایش تغییر کرده است. دوباره پیش‌نمایش بگیرید."
                 }
             }
-            repository.recordManagerAdjustments(branch, stock.type, stock.adjustments).getOrThrow()
+            repository.recordManagerAdjustments(checkNotNull(session.activeBranchId), stock.type, stock.adjustments).getOrThrow()
             "تغییر موجودی ${toPersianDigits(stock.adjustments.size.toString())} کالا ثبت شد."
         }
     }
 
     private fun commitStockAdjustments(
         resetBulk: Boolean = false,
-        commit: suspend (branch: String) -> String,
+        retry: PendingAdjustment? = null,
+        commit: suspend (session: UserSession) -> String,
     ) {
         val state = _uiState.value
         val session = (state.auth as? AuthState.Authenticated)?.session ?: return
-        val branch = session.activeBranchId ?: return
-        if (!session.isAdmin || state.isBranchSwitching || state.manager.isAdjusting || state.manager.isLoading ||
-            state.admin.bulkStock.isPreviewing) return
-        _uiState.update { it.copy(manager = it.manager.copy(isAdjusting = true), errorMessage = null, successMessage = null) }
+        if (session.activeBranchId == null || !session.isAdmin) return
+        _uiState.update {
+            if (it.auth != state.auth || it.manager.pendingAdjustment != retry || it.isBranchSwitching ||
+                it.manager.isAdjusting || it.manager.isLoading || it.admin.bulkStock.isPreviewing) return
+            it.copy(manager = it.manager.copy(isAdjusting = true), errorMessage = null, successMessage = null)
+        }
         scope.launch {
-            val result = runCatching { commit(branch) }
+            val result = runCatching { commit(session) }
             val refreshed = if (result.isSuccess) repository.getReorderSummary() else null
             _uiState.update { current ->
                 if ((current.auth as? AuthState.Authenticated)?.session != session) current
                 else current.copy(
                     manager = current.manager.copy(
                         isAdjusting = false,
+                        pendingAdjustment = pendingAdjustments.value[session.adjustmentKey()],
                         reorderSummary = refreshed?.getOrNull() ?: current.manager.reorderSummary,
                     ),
                     admin = if (resetBulk && result.isSuccess) {

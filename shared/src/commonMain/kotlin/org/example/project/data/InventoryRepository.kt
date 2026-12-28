@@ -15,6 +15,8 @@ import org.example.project.domain.model.ShiftDispatchRecord
 import org.example.project.domain.model.UserProfile
 import org.example.project.domain.model.UserSession
 
+internal class UncertainFinalization(cause: Throwable) : Exception("Voucher status requires reconciliation", cause)
+
 interface InventoryRepository {
 
     suspend fun signIn(email: String, password: String): Result<UserSession>
@@ -108,6 +110,9 @@ interface InventoryRepository {
         voucherId: String,
         itemId: String,
     ): Result<Unit>
+
+    /** Read either OPEN or FINALIZED without creating a voucher or posting movements. */
+    suspend fun getShiftVoucherById(voucherId: String): Result<ShiftVoucher>
 
     suspend fun finalizeShiftVoucher(voucherId: String): Result<ShiftVoucher>
 

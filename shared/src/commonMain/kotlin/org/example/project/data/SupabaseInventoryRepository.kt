@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import kotlinx.serialization.json.*
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Order
@@ -370,60 +371,32 @@ class SupabaseInventoryRepository(
             require(line.quantityBase > 0.0) { "Quantity must be positive for item ${line.itemId}" }
         }
 
+        requireNotNull(context) { "برای ثبت حواله ابتدا شیفت را تأیید کنید." }
+        val id = requireNotNull(requestId) { "شناسه ثبت حواله در دسترس نیست." }
         val session = currentSession().getOrThrow() ?: error("Authentication required")
         val branchId = session.activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
-        if (context != null) {
-            require(context.branchId == branchId)
-            val id = requestId ?: Uuid.random().toString()
-            client.postgrest.rpc("submit_shift_batch", buildJsonObject {
-                put("p_id", id)
-                put("p_branch", branchId)
-                put("p_date", context.shiftDateIso)
-                put("p_slot", context.shiftSlot.name)
-                put("p_is_delayed", context.isDelayed)
-                put("p_supervisor", context.supervisorId?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("p_supervisor_name", context.supervisorName.trim())
-                put("p_note", note)
-                putJsonArray("p_lines") {
-                    lines.forEach { line ->
-                        add(buildJsonObject {
-                            put("id", Uuid.random().toString())
-                            put("item_id", line.itemId)
-                            put("quantity", line.quantityBase)
-                            put("note", line.displaySummary)
-                        })
-                    }
+        require(context.branchId == branchId)
+        client.postgrest.rpc("submit_shift_batch", buildJsonObject {
+            put("p_id", id)
+            put("p_branch", branchId)
+            put("p_date", context.shiftDateIso)
+            put("p_slot", context.shiftSlot.name)
+            put("p_is_delayed", context.isDelayed)
+            put("p_supervisor", context.supervisorId?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("p_supervisor_name", context.supervisorName.trim())
+            put("p_note", note)
+            putJsonArray("p_lines") {
+                lines.forEach { line ->
+                    add(buildJsonObject {
+                        put("id", Uuid.random().toString())
+                        put("item_id", line.itemId)
+                        put("quantity", line.quantityBase)
+                        put("note", line.displaySummary)
+                    })
                 }
-            })
-            return@runCatching id
-        }
-        val userId = session.profile.id
-        val dispatchId = Uuid.random().toString()
-
-        client.from(TABLE_SHIFT_DISPATCHES).insert(
-            ShiftDispatchInsert(
-                id = dispatchId,
-                branchId = branchId,
-                shiftLabel = shiftLabel,
-                submittedBy = userId,
-                note = note,
-            ),
-        )
-
-        val movements = lines.map { line ->
-            StockMovementInsert(
-                id = Uuid.random().toString(),
-                branchId = branchId,
-                itemId = line.itemId,
-                dispatchId = dispatchId,
-                deltaBase = -line.quantityBase,
-                movementType = MovementType.WITHDRAWAL,
-                reportedBy = userId,
-                note = line.displaySummary.takeIf { it.isNotBlank() },
-            )
-        }
-        client.from(TABLE_STOCK_MOVEMENTS).insert(movements)
-        dispatchId
+            }
+        })
+        id
     }
 
     override suspend fun getReorderSummary(): Result<List<ReorderSummaryItem>> = runCatching {
@@ -825,15 +798,26 @@ class SupabaseInventoryRepository(
     }
 
     override suspend fun finalizeShiftVoucher(voucherId: String): Result<ShiftVoucher> = voucherResult("finalize") {
-        client.postgrest.rpc(
-            "finalize_shift_voucher",
-            buildJsonObject { put("p_voucher_id", voucherId) },
-        )
+        try {
+            client.postgrest.rpc(
+                "finalize_shift_voucher",
+                buildJsonObject { put("p_voucher_id", voucherId) },
+            )
+        } catch (error: Exception) {
+            // 22023 also covers a voucher finalized by another client.
+            if (error is PostgrestRestException && error.statusCode in 400..499 &&
+                error.statusCode != 408 && error.code != "22023") throw error
+            throw UncertainFinalization(error)
+        }
+        getShiftVoucherById(voucherId).getOrElse { throw UncertainFinalization(it) }
+    }
+
+    override suspend fun getShiftVoucherById(voucherId: String): Result<ShiftVoucher> = voucherResult("read") {
         val voucher = client.from(TABLE_SHIFT_VOUCHERS).select {
             filter { eq("id", voucherId) }
             limit(1)
         }.decodeList<ShiftVoucher>().firstOrNull()
-            ?: error("حواله شیفت پس از نهایی‌سازی پیدا نشد.")
+            ?: error("حواله شیفت پیدا نشد.")
         voucher.copy(items = fetchVoucherItems(voucherId))
     }
 
@@ -962,20 +946,10 @@ private data class CatalogItemUpsert(
 )
 
 @Serializable
-private data class ShiftDispatchInsert(
-    val id: String,
-    @SerialName("branch_id") val branchId: String,
-    @SerialName("shift_label") val shiftLabel: String,
-    @SerialName("submitted_by") val submittedBy: String,
-    val note: String? = null,
-)
-
-@Serializable
 private data class StockMovementInsert(
     val id: String,
     @SerialName("branch_id") val branchId: String,
     @SerialName("item_id") val itemId: String,
-    @SerialName("dispatch_id") val dispatchId: String? = null,
     @SerialName("batch_id") val batchId: String? = null,
     @SerialName("delta_base") val deltaBase: Double,
     @SerialName("movement_type") val movementType: MovementType,

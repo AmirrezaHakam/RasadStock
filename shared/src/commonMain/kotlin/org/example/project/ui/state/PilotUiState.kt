@@ -58,12 +58,19 @@ data class SupervisorDraftState(
     }
 }
 
+data class PendingAdjustment(
+    val type: MovementType,
+    val quantity: Double,
+    val movement: StockAdjustment,
+)
+
 data class ManagerDashboardState(
     val reorderSummary: List<ReorderSummaryItem> = emptyList(),
     val statusFilter: StockStatusFilter = StockStatusFilter.ALL,
     val orderQuantityOverrides: Map<String, String> = emptyMap(),
     val isLoading: Boolean = false,
     val isAdjusting: Boolean = false,
+    val pendingAdjustment: PendingAdjustment? = null,
     val summaryError: String? = null,
     val isUpdatingPassword: Boolean = false,
     val passwordUpdateError: String? = null,
@@ -194,6 +201,7 @@ data class ShiftVoucherUiState(
     val request: VoucherRequest? = null,
     val pendingVoucherWrites: Int = 0,
     val needsReload: Boolean = false,
+    val finalizationUncertain: Boolean = false,
     internal val quantityEdits: QuantityEdits? = null,
 ) {
     // A missing voucher during load/failure must never enable direct dispatch.

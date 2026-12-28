@@ -760,6 +760,11 @@ class FakeInventoryRepository(
         )
     }
 
+    override suspend fun getShiftVoucherById(voucherId: String): Result<ShiftVoucher> = runCatching {
+        val branchId = requireBranchId()
+        shiftVouchers.single { it.id == voucherId && it.branchId == branchId }
+    }
+
     override suspend fun finalizeShiftVoucher(voucherId: String): Result<ShiftVoucher> = runCatching {
         val session = currentSession().getOrThrow() ?: error("Authentication required")
         val branchId = requireBranchId()

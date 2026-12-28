@@ -105,6 +105,7 @@ import org.example.project.ui.components.StatusBadge
 import org.example.project.ui.components.rasadFieldColors
 import org.example.project.ui.state.AdminInventoryActions
 import org.example.project.ui.state.AdminInventoryState
+import org.example.project.ui.state.PendingAdjustment
 import org.example.project.ui.state.StockStatusFilter
 import org.example.project.ui.state.SupervisorDraftState
 
@@ -195,6 +196,9 @@ fun ManagerDashboardScreen(
     onOrderOverrideChange: (String, String) -> Unit,
     onOrderOverrideReset: (String) -> Unit,
     onSubmitAdjustment: (itemId: String, rawDelta: String, type: MovementType, note: String?) -> Unit,
+    pendingAdjustment: PendingAdjustment?,
+    onRetryAdjustment: (PendingAdjustment) -> Unit,
+    onAbandonAdjustment: (PendingAdjustment) -> Unit,
     onClearMessages: () -> Unit,
     isUpdatingPassword: Boolean = false,
     passwordUpdateError: String? = null,
@@ -205,6 +209,28 @@ fun ManagerDashboardScreen(
     itemAliases: Map<String, List<String>> = emptyMap(),
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(0) }
+    if (pendingAdjustment != null && !isAdjusting) {
+        val item = summary.firstOrNull { it.itemId == pendingAdjustment.movement.itemId }
+        val amount = toPersianDigits(formatQuantity(pendingAdjustment.quantity))
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("ثبت تعدیل تأیید نشد") },
+            text = {
+                Text(
+                    "${item?.name ?: pendingAdjustment.movement.itemId} • ${pendingAdjustment.type.toPersianLabel()} • $amount\n" +
+                        "تلاش دوباره با همان شناسه انجام می‌شود. انصراف، تغییر ثبت‌شده در سرور را برنمی‌گرداند.",
+                )
+            },
+            confirmButton = {
+                Button(onClick = { onRetryAdjustment(pendingAdjustment) }, enabled = !isLoading && !isBranchSwitching) {
+                    Text("تلاش دوباره")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { onAbandonAdjustment(pendingAdjustment) }) { Text("انصراف از پیگیری") }
+            },
+        )
+    }
     var adminSearchQuery by rememberSaveable(activeBranchId) { mutableStateOf("") }
     var showAccountSheet by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }

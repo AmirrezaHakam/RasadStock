@@ -1398,7 +1398,10 @@ private fun DraftReceiptContent(
                     )
                     if (onVoucherRetry != null) {
                         TextButton(onClick = onVoucherRetry) {
-                            Text("تلاش مجدد", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                if (voucherState.finalizationUncertain) "بررسی وضعیت" else "تلاش مجدد",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
                         }
                     }
                 }
