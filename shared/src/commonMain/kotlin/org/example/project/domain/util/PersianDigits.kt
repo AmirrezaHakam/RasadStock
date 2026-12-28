@@ -19,20 +19,33 @@ fun normalizeToAsciiDigits(input: String): String = buildString(input.length) {
     }
 }
 
-fun parsePositiveNumber(input: String): Double? {
-    val normalized = normalizeToAsciiDigits(input).trim()
-    if (normalized.isEmpty()) return null
-    val value = normalized.toDoubleOrNull() ?: return null
-    if (value <= 0.0 || value.isNaN() || value.isInfinite()) return null
-    return value
-}
+internal const val QUANTITY_SCALE = 10_000L
+internal const val MAX_QUANTITY = 1_000_000.0
+internal const val QUANTITY_FLOOR = 0.0001
+
+// Only quantity fields treat a single slash as a Persian keyboard decimal point.
+// Keep normalizeToAsciiDigits unchanged for dates, search and other free text.
+fun parsePositiveNumber(input: String): Double? =
+    parseNonNegativeNumber(input)?.takeIf { it > QUANTITY_FLOOR }
 
 fun parseNonNegativeNumber(input: String): Double? {
-    val normalized = normalizeToAsciiDigits(input).trim()
-    if (normalized.isEmpty()) return null
-    val value = normalized.toDoubleOrNull() ?: return null
-    if (value < 0.0 || value.isNaN() || value.isInfinite()) return null
-    return value
+    val raw = input.trim()
+    if (raw.isEmpty() || raw.length > 64) return null
+    val text = normalizeDigitsInText(raw).replace(ARABIC_DECIMAL_SEPARATOR, '.').replace('/', '.')
+    val whole = text.substringBefore('.')
+    val fraction = text.substringAfter('.', "")
+    if ('.' in text && (fraction.isEmpty() || fraction.any { it !in '0'..'9' })) return null
+    if (fraction.trimEnd('0').length > 4) return null
+
+    val separator = whole.firstOrNull { it !in '0'..'9' }
+    if (separator != null) {
+        if (separator !in listOf(',', ARABIC_THOUSANDS_SEPARATOR, ' ', '\u00A0')) return null
+        val groups = whole.split(separator)
+        if (groups.first().length !in 1..3 || groups.drop(1).any { it.length != 3 }) return null
+        if (groups.any { group -> group.any { it !in '0'..'9' } }) return null
+    }
+    val value = normalizeToAsciiDigits(text).toDoubleOrNull() ?: return null
+    return value.takeIf { it == 0.0 || (it > QUANTITY_FLOOR && it <= MAX_QUANTITY) }
 }
 
 fun normalizeDigitsInText(input: String): String = buildString(input.length) {
@@ -59,13 +72,15 @@ fun toPersianDigits(input: String): String = buildString(input.length) {
 }
 
 fun formatQuantity(value: Double): String {
-    if (value.isNaN() || value.isInfinite()) return ""
-    val sign = if (value < 0) "-" else ""
-    val abs = kotlin.math.abs(value)
-    val scaled = kotlin.math.round(abs * 100.0).toLong()
-    val whole = scaled / 100
-    val fraction = (scaled % 100).toInt()
-    if (fraction == 0) return sign + whole.toString()
-    val fractionText = fraction.toString().padStart(2, '0').trimEnd('0')
+    if (!value.isFinite()) return ""
+    val magnitude = kotlin.math.abs(value)
+    // Aggregated reports may exceed the per-line limit. Never saturate a Long.
+    if (magnitude >= Long.MAX_VALUE.toDouble() / QUANTITY_SCALE) return value.toString()
+    val scaled = kotlin.math.round(magnitude * QUANTITY_SCALE).toLong()
+    val sign = if (value < 0 && scaled != 0L) "-" else ""
+    val whole = scaled / QUANTITY_SCALE
+    val fraction = scaled % QUANTITY_SCALE
+    if (fraction == 0L) return sign + whole.toString()
+    val fractionText = fraction.toString().padStart(4, '0').trimEnd('0')
     return "$sign$whole.$fractionText"
 }

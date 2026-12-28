@@ -140,4 +140,34 @@ class UnitConversionTest {
         assertNull(presetDefinitionPreviewText("کارتن", "abc", "عدد"))
         assertNull(presetDefinitionPreviewText("کارتن", "12", " "))
     }
+
+    @Test
+    fun conversionChecksBothOperandsAndProductBeforeScaling() {
+        val tiny = packKgPreset.copy(multiplierToBase = 0.0002)
+        assertEquals(1_000_000.0, convertToBaseQuantity(4000.0, bottleCountPreset))
+        assertNull(convertToBaseQuantity(4000.0002, bottleCountPreset))
+        assertNull(convertToBaseQuantity(0.5, tiny))
+        assertEquals(0.0002, convertToBaseQuantity(1.0, tiny))
+        assertEquals(0.105, convertToBaseQuantity(1.5, packKgPreset))
+        for (invalid in listOf(-1.0, 0.0, 0.0001, 1_000_001.0, 1e303, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertNull(convertToBaseQuantity(invalid, tiny))
+            assertNull(convertToBaseQuantity(0.5, tiny.copy(multiplierToBase = invalid)))
+            assertIs<UnitPresetValidationResult.Invalid>(validateUnitPresetValues("بسته", invalid, emptyList()))
+        }
+        assertEquals("مقدار تبدیل‌شده خارج از محدوده است.", conversionPreviewText("4001", bottleCountPreset, "عدد"))
+    }
+
+    @Test
+    fun accumulationAndSubtractionUseTheSamePrecisionAsPreview() {
+        var qty = 0.0
+        repeat(20) { qty = checkNotNull(adjustQuantity(qty, 0.05)) }
+        assertEquals(1.0, qty)
+        assertEquals(0.0, adjustQuantity(qty, -1.0))
+        assertEquals(0.0, adjustQuantity(1.0001, -1.0))
+        assertEquals(0.0002, adjustQuantity(1.0002, -1.0))
+        assertNull(adjustQuantity(1_000_000.0, 1.0))
+        assertNull(adjustQuantity(Double.MAX_VALUE, Double.MAX_VALUE))
+        assertEquals("1.2345", formatConversionQuantity(1.2345))
+        assertEquals(formatQuantity(1.2345), formatConversionQuantity(1.2345))
+    }
 }

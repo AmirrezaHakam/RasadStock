@@ -1,6 +1,5 @@
 package org.example.project.domain.util
 
-import kotlin.math.abs
 import kotlin.math.round
 import org.example.project.domain.model.UnitPreset
 
@@ -14,33 +13,35 @@ fun List<UnitPreset>.sortedPresets(): List<UnitPreset> = sortedBy { it.sortOrder
  */
 fun primaryPreset(presets: List<UnitPreset>): UnitPreset? = presets.minByOrNull { it.sortOrder }
 
-/**
- * Converts [enteredQty] expressed in [preset] units to the item's `base_unit` quantity.
- *
- * When [preset] is `null` (raw `base_unit` mode), returns [enteredQty] unchanged.
- * Trims only IEEE-754 binary noise beyond 6 decimal places (e.g. `3 * 0.07 -> 0.21`).
- */
-fun convertToBaseQuantity(enteredQty: Double, preset: UnitPreset?): Double {
-    val raw = if (preset == null) enteredQty else enteredQty * preset.multiplierToBase
-    if (!raw.isFinite()) return raw
-    val rounded = round(raw * 1_000_000.0) / 1_000_000.0
-    return if (rounded == 0.0) 0.0 else rounded
+/** One tick is the zero tolerance. Reject oversized operands before scaling. */
+private fun ticks(value: Double): Long? {
+    if (!value.isFinite() || value < 0.0 || value > MAX_QUANTITY) return null
+    return round(value * QUANTITY_SCALE).toLong()
 }
 
-/**
- * Formats a numeric quantity for conversion preview with up to 4 fractional digits
- * and no trailing zeros (ASCII digits).
- */
-fun formatConversionQuantity(value: Double): String {
-    if (value.isNaN() || value.isInfinite()) return ""
-    val sign = if (value < 0) "-" else ""
-    val scaled = round(abs(value) * 10_000.0).toLong()
-    val whole = scaled / 10_000
-    val fraction = (scaled % 10_000).toInt()
-    if (fraction == 0) return sign + whole.toString()
-    val fractionText = fraction.toString().padStart(4, '0').trimEnd('0')
-    return "$sign$whole.$fractionText"
+internal fun positiveQuantity(value: Double): Double? =
+    ticks(value)?.takeIf { it > 1 }?.let { it.toDouble() / QUANTITY_SCALE }
+
+/** Null signals an invalid adjustment. Only a decrement can remove a line. */
+internal fun adjustQuantity(current: Double, delta: Double): Double? {
+    val existing = ticks(current) ?: return null
+    val step = ticks(kotlin.math.abs(delta))?.takeIf { it > 1 } ?: return null
+    val result = if (delta < 0) existing - step else existing + step
+    if (result <= 1) return 0.0
+    return (result.toDouble() / QUANTITY_SCALE).takeIf { it <= MAX_QUANTITY }
 }
+
+/** Multiply in fixed point and round once, rejecting underflow and overflow. */
+fun convertToBaseQuantity(enteredQty: Double, preset: UnitPreset?): Double? {
+    val entered = ticks(enteredQty)?.takeIf { it > 1 } ?: return null
+    val multiplier = ticks(preset?.multiplierToBase ?: 1.0)?.takeIf { it > 1 } ?: return null
+    val maxProduct = MAX_QUANTITY.toLong() * QUANTITY_SCALE * QUANTITY_SCALE
+    if (entered > maxProduct / multiplier) return null
+    val result = (entered * multiplier + QUANTITY_SCALE / 2) / QUANTITY_SCALE
+    return if (result <= 1) null else result.toDouble() / QUANTITY_SCALE
+}
+
+fun formatConversionQuantity(value: Double): String = formatQuantity(value)
 
 /**
  * Builds the subtle Persian live conversion preview line shown below the numeric input
@@ -59,6 +60,7 @@ fun conversionPreviewText(
     val entered = parsePositiveNumber(rawInput)
     return if (entered != null) {
         val baseQty = convertToBaseQuantity(entered, selectedPreset)
+            ?: return "مقدار تبدیل‌شده خارج از محدوده است."
         "معادل: ${toPersianDigits(formatConversionQuantity(baseQty))} $baseUnit"
     } else {
         "هر ۱ ${selectedPreset.label} = ${toPersianDigits(formatConversionQuantity(selectedPreset.multiplierToBase))} $baseUnit"
@@ -127,9 +129,8 @@ fun validateUnitPresetValues(
             "نام پریست نباید بیشتر از ${toPersianDigits(MAX_UNIT_PRESET_LABEL_LENGTH.toString())} کاراکتر باشد.",
         )
     }
-    if (!multiplierToBase.isFinite() || multiplierToBase <= 0.0) {
-        return UnitPresetValidationResult.Invalid("ضریب تبدیل باید بیشتر از صفر باشد.")
-    }
+    val multiplier = positiveQuantity(multiplierToBase)
+        ?: return UnitPresetValidationResult.Invalid("ضریب تبدیل خارج از محدوده است.")
     if (sortOrder != null && sortOrder < 0) {
         return UnitPresetValidationResult.Invalid("ترتیب نمایش نمی‌تواند منفی باشد.")
     }
@@ -148,7 +149,7 @@ fun validateUnitPresetValues(
     return UnitPresetValidationResult.Valid(
         ValidatedUnitPresetInput(
             label = label,
-            multiplierToBase = multiplierToBase,
+            multiplierToBase = multiplier,
             sortOrder = resolvedSortOrder,
         ),
     )

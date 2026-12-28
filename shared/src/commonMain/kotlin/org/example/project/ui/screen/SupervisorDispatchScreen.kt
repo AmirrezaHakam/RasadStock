@@ -35,6 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -62,16 +63,23 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +87,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.minus
@@ -89,6 +98,7 @@ import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ShiftSlot
 import org.example.project.domain.model.ShiftVoucherStatus
 import org.example.project.domain.model.UnitPreset
+import org.example.project.domain.util.adjustQuantity
 import org.example.project.domain.util.conversionPreviewText
 import org.example.project.domain.util.convertToBaseQuantity
 import org.example.project.domain.util.formatQuantity
@@ -107,10 +117,38 @@ import org.example.project.ui.components.rasadFieldColors
 import org.example.project.ui.state.ShiftVoucherUiState
 import org.example.project.ui.state.SupervisorDraftState
 
+private class QuantityEdit(val presets: List<UnitPreset>) {
+    var text by mutableStateOf("")
+    var presetId by mutableStateOf(presets.minByOrNull { it.sortOrder }?.id)
+    var saving by mutableStateOf(false)
+
+    fun select(id: String?) {
+        if (saving || id == presetId) return
+        text = ""
+        presetId = id
+    }
+}
+
+private class QuantityEdits {
+    private val byItem = mutableMapOf<String, QuantityEdit>()
+
+    fun reset() {
+        byItem.values.forEach {
+            it.text = ""
+            it.presetId = it.presets.minByOrNull { preset -> preset.sortOrder }?.id
+        }
+    }
+
+    fun forItem(item: CatalogItem): QuantityEdit =
+        byItem[item.id]?.takeIf { it.presets == item.presets }
+            ?: QuantityEdit(item.presets).also { byItem[item.id] = it }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SupervisorDispatchScreen(
     catalog: List<CatalogItem>,
+    fullCatalog: List<CatalogItem>,
     categories: List<String>,
     draft: SupervisorDraftState,
     isCatalogLoading: Boolean,
@@ -121,18 +159,17 @@ fun SupervisorDispatchScreen(
     onLogout: () -> Unit,
     onSearchChange: (String) -> Unit,
     onCategoryChange: (String?) -> Unit,
-    onAddPreset: (CatalogItem, UnitPreset) -> Unit,
-    onAddCustom: (CatalogItem, String) -> Unit,
+    onAddCustom: (CatalogItem, String, (Boolean) -> Unit) -> Unit,
     onRemoveDraftLine: (String) -> Unit,
-    onDecreaseQuantity: (String) -> Unit,
+    onDecreaseQuantity: (String, Double) -> Unit,
     onNoteChange: (String) -> Unit,
     onUpdateDelayedEntry: (Boolean, String, ShiftSlot) -> Unit,
     onSubmit: () -> Unit,
     onClearMessages: () -> Unit,
     voucherState: ShiftVoucherUiState = ShiftVoucherUiState(),
-    onVoucherAddPreset: ((CatalogItem, UnitPreset) -> Unit)? = null,
-    onVoucherAddCustom: ((CatalogItem, String) -> Unit)? = null,
+    onVoucherAddCustom: ((CatalogItem, String, (Boolean) -> Unit) -> Unit)? = null,
     onVoucherSetQuantity: ((CatalogItem, String) -> Unit)? = null,
+    onVoucherDecrease: ((String, Double) -> Unit)? = null,
     onVoucherRemoveItem: ((String) -> Unit)? = null,
     onVoucherFinalize: (() -> Unit)? = null,
     onVoucherRetry: (() -> Unit)? = null,
@@ -141,16 +178,17 @@ fun SupervisorDispatchScreen(
     modeSwitchEnabled: Boolean = true,
     onModeSwitch: (() -> Unit)? = null,
 ) {
-    val customInputs = remember { mutableStateMapOf<String, String>() }
+    val scope = rememberCoroutineScope()
+    val edits = remember(draft.context, voucherState.voucher?.id, draft.restored) { QuantityEdits() }
     var showMobileDraftSheet by remember { mutableStateOf(false) }
-    var showFinalizeConfirm by remember { mutableStateOf(false) }
-    var editingVoucherItem by remember { mutableStateOf<Pair<CatalogItem, Double>?>(null) }
+    var showFinalizeConfirm by remember(edits) { mutableStateOf(false) }
+    var editingVoucherItem by remember(edits) { mutableStateOf<Pair<CatalogItem, Double>?>(null) }
     var editQtyText by remember { mutableStateOf("") }
     var editQtyError by remember { mutableStateOf<String?>(null) }
 
-    val catalogById = remember(catalog) { catalog.associateBy { it.id } }
+    val catalogById = remember(fullCatalog) { fullCatalog.associateBy { it.id } }
     val activeVoucher = voucherState.voucher
-    val isVoucherMode = activeVoucher != null && onVoucherFinalize != null
+    val isVoucherMode = voucherState.usesVoucher && onVoucherFinalize != null
     val isVoucherLocked = activeVoucher?.status == ShiftVoucherStatus.FINALIZED
     val effectiveLines = remember(isVoucherMode, voucherState.items, draft.draftLines, catalogById) {
         if (!isVoucherMode) {
@@ -171,29 +209,20 @@ fun SupervisorDispatchScreen(
         }
     }
     val effectiveBusy = draft.isSubmitting || voucherState.isFinalizing
-    val effectiveEditable = !effectiveBusy && !isVoucherLocked
-    val effectiveAddPreset: (CatalogItem, UnitPreset) -> Unit = { item, preset ->
-        if (isVoucherMode && onVoucherAddPreset != null) onVoucherAddPreset(item, preset)
-        else onAddPreset(item, preset)
-    }
-    val effectiveAddCustom: (CatalogItem, String) -> Unit = { item, raw ->
-        if (isVoucherMode && onVoucherAddCustom != null) onVoucherAddCustom(item, raw)
-        else onAddCustom(item, raw)
+    val effectiveEditable = !effectiveBusy && !draft.restored && !isVoucherLocked &&
+        (!isVoucherMode || activeVoucher != null)
+    val effectiveAddCustom: (CatalogItem, String, (Boolean) -> Unit) -> Unit = { item, raw, result ->
+        val add = if (isVoucherMode) onVoucherAddCustom else onAddCustom
+        if (add == null) result(false)
+        else add(item, raw) { success -> scope.launch { result(success) } }
     }
     val effectiveRemoveLine: (String) -> Unit = { itemId ->
         if (isVoucherMode && onVoucherRemoveItem != null) onVoucherRemoveItem(itemId)
         else onRemoveDraftLine(itemId)
     }
-    val effectiveDecreaseLine: (String) -> Unit = { itemId ->
-        if (isVoucherMode && onVoucherSetQuantity != null && onVoucherRemoveItem != null) {
-            val cat = catalogById[itemId]
-            val currentQty = voucherState.items.firstOrNull { it.itemId == itemId }?.qtyBase ?: 0.0
-            val next = currentQty - 1.0
-            if (next <= 0.0) onVoucherRemoveItem(itemId)
-            else if (cat != null) onVoucherSetQuantity(cat, next.toString())
-        } else {
-            onDecreaseQuantity(itemId)
-        }
+    val effectiveDecreaseLine: (String, Double) -> Unit = { itemId, step ->
+        if (isVoucherMode) onVoucherDecrease?.invoke(itemId, step)
+        else onDecreaseQuantity(itemId, step)
     }
     val openEditDialog: (String, Double) -> Unit = { itemId, currentQty ->
         val cat = catalogById[itemId]
@@ -206,6 +235,7 @@ fun SupervisorDispatchScreen(
 
     LaunchedEffect(draft.lastSubmittedDispatchId) {
         if (draft.lastSubmittedDispatchId != null) {
+            edits.reset()
             showMobileDraftSheet = false
         }
     }
@@ -272,11 +302,10 @@ fun SupervisorDispatchScreen(
                             catalogError = catalogError,
                             draft = draft,
                             isCatalogLoading = isCatalogLoading,
-                            customInputs = customInputs,
+                            edits = edits,
                             onRefresh = onRefresh,
                             onSearchChange = onSearchChange,
                             onCategoryChange = onCategoryChange,
-                            onAddPreset = effectiveAddPreset,
                             onAddCustom = effectiveAddCustom,
                             onRemoveDraftLine = effectiveRemoveLine,
                             onDecreaseQuantity = effectiveDecreaseLine,
@@ -302,6 +331,7 @@ fun SupervisorDispatchScreen(
                                     draftLines = effectiveLines,
                                     note = draft.note,
                                     isSubmitting = effectiveBusy,
+                                    restored = draft.restored,
                                     showDragHandle = false,
                                     voucherState = voucherState,
                                     isVoucherMode = isVoucherMode,
@@ -331,11 +361,10 @@ fun SupervisorDispatchScreen(
                             catalogError = catalogError,
                             draft = draft,
                             isCatalogLoading = isCatalogLoading,
-                            customInputs = customInputs,
+                            edits = edits,
                             onRefresh = onRefresh,
                             onSearchChange = onSearchChange,
                             onCategoryChange = onCategoryChange,
-                            onAddPreset = effectiveAddPreset,
                             onAddCustom = effectiveAddCustom,
                             onRemoveDraftLine = effectiveRemoveLine,
                             onDecreaseQuantity = effectiveDecreaseLine,
@@ -369,6 +398,7 @@ fun SupervisorDispatchScreen(
                 draftLines = effectiveLines,
                 note = draft.note,
                 isSubmitting = effectiveBusy,
+                restored = draft.restored,
                 showDragHandle = true,
                 voucherState = voucherState,
                 isVoucherMode = isVoucherMode,
@@ -401,12 +431,12 @@ fun SupervisorDispatchScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = effectiveEditable,
                     onClick = {
                         showFinalizeConfirm = false
                         showMobileDraftSheet = false
                         onVoucherFinalize?.invoke()
                     },
-                    enabled = !voucherState.isFinalizing,
                 ) {
                     Text("ثبت نهایی حواله شیفت")
                 }
@@ -450,6 +480,7 @@ fun SupervisorDispatchScreen(
             },
             confirmButton = {
                 Button(
+                    enabled = effectiveEditable,
                     onClick = {
                         if (parsePositiveNumber(editQtyText) == null) {
                             editQtyError = "مقدار باید عددی و بیشتر از صفر باشد."
@@ -481,14 +512,13 @@ private fun CatalogWorkspaceColumn(
     catalogError: String?,
     draft: SupervisorDraftState,
     isCatalogLoading: Boolean,
-    customInputs: MutableMap<String, String>,
+    edits: QuantityEdits,
     onRefresh: () -> Unit,
     onSearchChange: (String) -> Unit,
     onCategoryChange: (String?) -> Unit,
-    onAddPreset: (CatalogItem, UnitPreset) -> Unit,
-    onAddCustom: (CatalogItem, String) -> Unit,
+    onAddCustom: (CatalogItem, String, (Boolean) -> Unit) -> Unit,
     onRemoveDraftLine: (String) -> Unit,
-    onDecreaseQuantity: (String) -> Unit,
+    onDecreaseQuantity: (String, Double) -> Unit,
     overrideDraftLines: List<DispatchDraftLine> = draft.draftLines,
     cardsEditable: Boolean = !draft.isSubmitting,
 ) {
@@ -690,14 +720,9 @@ private fun CatalogWorkspaceColumn(
                             item = item,
                             editable = cardsEditable,
                             draftLine = draftLinesByItemId[item.id],
-                            customValue = customInputs[item.id] ?: "",
-                            onCustomValueChange = { customInputs[item.id] = it },
-                            onAddPreset = { preset -> onAddPreset(item, preset) },
-                            onAddOne = { onAddCustom(item, "1") },
-                            onAddCustom = { baseQtyRaw ->
-                                onAddCustom(item, baseQtyRaw)
-                            },
-                            onDecreaseQuantity = { onDecreaseQuantity(item.id) },
+                            edit = edits.forItem(item),
+                            onAddCustom = onAddCustom,
+                            onDecreaseQuantity = { step -> onDecreaseQuantity(item.id, step) },
                             onRemoveFromDraft = { onRemoveDraftLine(item.id) },
                             modifier = Modifier.weight(1f),
                         )
@@ -713,14 +738,9 @@ private fun CatalogWorkspaceColumn(
                     item = item,
                     editable = cardsEditable,
                     draftLine = draftLinesByItemId[item.id],
-                    customValue = customInputs[item.id] ?: "",
-                    onCustomValueChange = { customInputs[item.id] = it },
-                    onAddPreset = { preset -> onAddPreset(item, preset) },
-                    onAddOne = { onAddCustom(item, "1") },
-                    onAddCustom = { baseQtyRaw ->
-                        onAddCustom(item, baseQtyRaw)
-                    },
-                    onDecreaseQuantity = { onDecreaseQuantity(item.id) },
+                    edit = edits.forItem(item),
+                    onAddCustom = onAddCustom,
+                    onDecreaseQuantity = { step -> onDecreaseQuantity(item.id, step) },
                     onRemoveFromDraft = { onRemoveDraftLine(item.id) },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -876,13 +896,10 @@ private fun CatalogItemCard(
     item: CatalogItem,
     editable: Boolean,
     draftLine: DispatchDraftLine?,
-    customValue: String,
-    onCustomValueChange: (String) -> Unit,
-    onAddPreset: (UnitPreset) -> Unit,
-    onAddCustom: (String) -> Unit,
-    onAddOne: () -> Unit,
+    edit: QuantityEdit,
+    onAddCustom: (CatalogItem, String, (Boolean) -> Unit) -> Unit,
     onRemoveFromDraft: () -> Unit,
-    onDecreaseQuantity: () -> Unit,
+    onDecreaseQuantity: (Double) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val statusColors = AppThemeTokens.statusColors
@@ -890,18 +907,38 @@ private fun CatalogItemCard(
     val surfaces = AppThemeTokens.surfaceColors
     val controlBorder = if (LocalIsDarkTheme.current) surfaces.outlineStrong else surfaces.outline
     val haptics = LocalHapticFeedback.current
-    var feedbackTick by remember(item.id) { mutableStateOf(0) }
-    var showAddedFeedback by remember(item.id) { mutableStateOf(false) }
+    var feedbackTick by remember(edit) { mutableStateOf(0) }
+    var showAddedFeedback by remember(edit) { mutableStateOf(false) }
     val sortedPresets = remember(item.presets) { item.presets.sortedPresets() }
-    var useBaseUnit by remember(item.id) { mutableStateOf(false) }
-    var selectedPresetId by remember(item.id) { mutableStateOf<String?>(null) }
-    val selectedPreset = if (sortedPresets.isEmpty() || useBaseUnit) {
-        null
-    } else {
-        sortedPresets.firstOrNull { it.id == selectedPresetId } ?: sortedPresets.first()
-    }
+    val selectedPreset = sortedPresets.firstOrNull { it.id == edit.presetId }
     val activeUnitLabel = selectedPreset?.label ?: item.baseUnit
-    val previewText = conversionPreviewText(customValue, selectedPreset, item.baseUnit)
+    val customValue = edit.text
+    val typed = customValue.isNotBlank()
+    val entered = if (typed) parsePositiveNumber(customValue) else 1.0
+    val baseQty = entered?.let { convertToBaseQuantity(it, selectedPreset) }
+    val invalid = baseQty == null || adjustQuantity(draftLine?.quantityBase ?: 0.0, baseQty) == null
+    val canEdit = editable && !edit.saving
+    val canAdd = canEdit && !invalid
+    val previewText = if (invalid) null else conversionPreviewText(customValue, selectedPreset, item.baseUnit)
+    val disabledContent = colors.onSurface.copy(alpha = 0.38f)
+    val disabledContainer = colors.onSurface.copy(alpha = 0.12f)
+    val addDescription = if (typed) "افزودن مقدار واردشده به ${item.name} بر حسب $activeUnitLabel"
+        else "افزودن یک $activeUnitLabel به ${item.name}"
+
+    fun submit() {
+        if (!canAdd || edit.saving || edit.text != customValue ||
+            edit.presetId != selectedPreset?.id) return
+        // Keep single-step taps queueable. A typed entry can only be in flight once.
+        if (typed) edit.saving = true
+        onAddCustom(item, formatQuantity(baseQty)) { success ->
+            if (typed) edit.saving = false
+            if (success) {
+                if (typed && edit.text == customValue) edit.text = ""
+                feedbackTick++
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
+    }
 
     LaunchedEffect(feedbackTick) {
         if (feedbackTick > 0) {
@@ -979,7 +1016,7 @@ private fun CatalogItemCard(
                 if (draftLine != null) {
                     Surface(
                         onClick = onRemoveFromDraft,
-                        enabled = editable,
+                        enabled = canEdit,
                         modifier = Modifier
                             .size(44.dp)
                             .semantics { contentDescription = "حذف ${item.name} از رسید" },
@@ -1017,20 +1054,19 @@ private fun CatalogItemCard(
                         sortedPresets.forEach { preset ->
                             val isSelected = selectedPreset?.id == preset.id
                             UnitSelectorChip(
+                                itemName = item.name,
                                 label = preset.label,
                                 selected = isSelected,
-                                enabled = editable,
-                                onClick = {
-                                    useBaseUnit = false
-                                    selectedPresetId = preset.id
-                                },
+                                enabled = canEdit,
+                                onClick = { edit.select(preset.id) },
                             )
                         }
                         UnitSelectorChip(
+                            itemName = item.name,
                             label = item.baseUnit,
                             selected = selectedPreset == null,
-                            enabled = editable,
-                            onClick = { useBaseUnit = true },
+                            enabled = canEdit,
+                            onClick = { edit.select(null) },
                         )
                     }
                 }
@@ -1041,22 +1077,15 @@ private fun CatalogItemCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Surface(
-                        enabled = editable,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            feedbackTick++
-                            if (selectedPreset != null) {
-                                onAddPreset(selectedPreset)
-                            } else {
-                                onAddOne()
-                            }
-                        },
+                        enabled = canAdd,
+                        onClick = { submit() },
                         modifier = Modifier
                             .size(48.dp)
-                            .semantics { contentDescription = "افزودن یک $activeUnitLabel" },
+                            .semantics { contentDescription = addDescription },
                         shape = RoundedCornerShape(12.dp),
-                        color = colors.primary,
-                        contentColor = colors.onPrimary,
+                        color = if (canAdd) colors.primary else disabledContainer,
+                        contentColor = if (canAdd) colors.onPrimary else disabledContent,
+                        border = if (canAdd) null else BorderStroke(1.dp, surfaces.outline),
                     ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Icon(
@@ -1069,30 +1098,28 @@ private fun CatalogItemCard(
 
                     OutlinedTextField(
                         value = customValue,
-                        onValueChange = onCustomValueChange,
-                        enabled = editable,
-                        trailingIcon = if (customValue.isNotBlank()) {
+                        onValueChange = { edit.text = it },
+                        enabled = canEdit,
+                        isError = typed && invalid,
+                        supportingText = if (typed && invalid) {
+                            {
+                                Text(
+                                    if (entered == null) "عدد معتبر با حداکثر ۴ رقم اعشار وارد کنید، مثل ۱٫۵"
+                                    else "مقدار کل باید بین ۰٫۰۰۰۲ و ۱٬۰۰۰٬۰۰۰ ${item.baseUnit} باشد.",
+                                )
+                            }
+                        } else null,
+                        trailingIcon = if (typed) {
                             {
                                 IconButton(
-                                    enabled = editable,
-                                    onClick = {
-                                        val entered = parsePositiveNumber(customValue)
-                                        if (entered != null) {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            feedbackTick++
-                                            val baseQty = convertToBaseQuantity(entered, selectedPreset)
-                                            onAddCustom(baseQty.toString())
-                                            onCustomValueChange("")
-                                        } else {
-                                            onAddCustom(customValue)
-                                        }
-                                    },
-                                    modifier = Modifier.size(44.dp),
+                                    enabled = canAdd,
+                                    onClick = { submit() },
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = AppIcons.Check,
-                                        contentDescription = "افزودن مقدار دلخواه",
-                                        tint = colors.primary,
+                                        contentDescription = addDescription,
+                                        tint = if (canAdd) colors.primary else disabledContent,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
@@ -1111,7 +1138,8 @@ private fun CatalogItemCard(
                             fontWeight = FontWeight.Bold,
                         ),
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { if (typed) submit() }),
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             unfocusedContainerColor = surfaces.card,
@@ -1129,22 +1157,25 @@ private fun CatalogItemCard(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp),
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = "ورود مقدار ${item.name} بر حسب $activeUnitLabel" }
+                            .onPreviewKeyEvent { event ->
+                                if (event.key != Key.Enter && event.key != Key.NumPadEnter) return@onPreviewKeyEvent false
+                                if (typed && event.type == KeyEventType.KeyUp) submit()
+                                true
+                            },
                     )
 
-                    val decreaseEnabled = editable && draftLine != null
+                    val decreaseEnabled = canEdit && (draftLine?.quantityBase ?: 0.0) > 0.0
                     Surface(
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onDecreaseQuantity()
-                        },
+                        onClick = { onDecreaseQuantity(selectedPreset?.multiplierToBase ?: 1.0) },
                         enabled = decreaseEnabled,
                         modifier = Modifier
                             .size(48.dp)
-                            .semantics { contentDescription = "کم کردن یک ${item.baseUnit}" },
+                            .semantics { contentDescription = "کم کردن یک $activeUnitLabel از ${item.name}" },
                         shape = RoundedCornerShape(12.dp),
-                        color = surfaces.tile,
-                        contentColor = colors.onSurface,
+                        color = if (decreaseEnabled) surfaces.tile else disabledContainer,
+                        contentColor = if (decreaseEnabled) colors.onSurface else disabledContent,
                         border = BorderStroke(
                             width = 1.dp,
                             color = if (decreaseEnabled) controlBorder else surfaces.outline,
@@ -1177,6 +1208,7 @@ private fun CatalogItemCard(
 
 @Composable
 private fun UnitSelectorChip(
+    itemName: String,
     label: String,
     selected: Boolean,
     enabled: Boolean,
@@ -1188,14 +1220,28 @@ private fun UnitSelectorChip(
         selected = selected,
         onClick = onClick,
         enabled = enabled,
+        modifier = Modifier.semantics { contentDescription = "انتخاب واحد $label برای $itemName" },
         shape = RoundedCornerShape(8.dp),
-        color = if (selected) colors.primary else surfaces.card,
-        contentColor = if (selected) colors.onPrimary else colors.onSurface,
-        border = if (selected) null else BorderStroke(1.dp, dispatchControlBorder()),
+        color = when {
+            !enabled -> colors.onSurface.copy(alpha = if (selected) 0.16f else 0.06f)
+            selected -> colors.primary
+            else -> surfaces.card
+        },
+        contentColor = when {
+            !enabled -> colors.onSurface.copy(alpha = 0.38f)
+            selected -> colors.onPrimary
+            else -> colors.onSurface
+        },
+        border = when {
+            !enabled -> BorderStroke(1.dp, surfaces.outline)
+            selected -> null
+            else -> BorderStroke(1.dp, dispatchControlBorder())
+        },
     ) {
         Box(
             modifier = Modifier
-                .heightIn(min = 40.dp)
+                .widthIn(min = 48.dp)
+                .heightIn(min = 48.dp)
                 .padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -1217,6 +1263,7 @@ private fun DraftReceiptContent(
     draftLines: List<DispatchDraftLine>,
     note: String,
     isSubmitting: Boolean,
+    restored: Boolean,
     showDragHandle: Boolean = false,
     voucherState: ShiftVoucherUiState = ShiftVoucherUiState(),
     isVoucherMode: Boolean = false,
@@ -1233,7 +1280,7 @@ private fun DraftReceiptContent(
     val status = AppThemeTokens.statusColors
     val activeVoucher = voucherState.voucher
     val isVoucherLocked = isVoucherMode && activeVoucher?.status == ShiftVoucherStatus.FINALIZED
-    val controlsEnabled = !isSubmitting && !isVoucherLocked
+    val controlsEnabled = !isSubmitting && !isVoucherLocked && !restored
     val now by produceState(localShiftTime()) {
         while (true) {
             value = localShiftTime()
@@ -1478,7 +1525,7 @@ private fun DraftReceiptContent(
             OutlinedTextField(
                 value = note,
                 onValueChange = onNoteChange,
-                enabled = !isSubmitting,
+                enabled = !isSubmitting && !restored,
                 placeholder = {
                     Text(
                         "توضیحات تکمیلی برای مدیر شعبه...",
@@ -1502,7 +1549,7 @@ private fun DraftReceiptContent(
                 today = today,
                 selectedDate = selectedDate,
                 selectedSlot = selectedSlot,
-                enabled = !isSubmitting,
+                enabled = !isSubmitting && !restored,
                 onDelayedChange = { enabled ->
                     val targetSlot = if (enabled) selectedSlot else shiftContext.confirmedDuring
                     onUpdateDelayedEntry(enabled, selectedDate.toString(), targetSlot)

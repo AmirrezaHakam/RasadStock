@@ -14,6 +14,12 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.example.project.data.FakeInventoryRepository
 import org.example.project.data.InventoryRepository
+import org.example.project.domain.model.ActiveShiftContext
+import org.example.project.domain.model.ShiftSlot
+import org.example.project.domain.model.ShiftVoucher
+import org.example.project.domain.model.ShiftVoucherItem
+import org.example.project.domain.model.ShiftVoucherStatus
+import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.MovementType
@@ -648,5 +654,342 @@ class PilotViewModelTest {
         assertTrue(succeeded)
         assertNull(vm.uiState.value.manager.passwordUpdateError)
         assertEquals("رمز عبور با موفقیت تغییر یافت.", vm.uiState.value.successMessage)
+    }
+
+    private class ControlledVouchers(
+        val backing: FakeInventoryRepository = FakeInventoryRepository.createDemo(UserRole.STAFF),
+    ) : InventoryRepository by backing {
+        var loadGate: CompletableDeferred<Unit>? = null
+        var writeGate: CompletableDeferred<Unit>? = null
+        var finalizeGate: CompletableDeferred<Unit>? = null
+        var failLoad = false
+        var failWrite = false
+        var wrongItemOwner = false
+        val writes = mutableListOf<Pair<String, Double>>()
+        var finalizations = 0
+
+        override suspend fun getOrCreateOpenShiftVoucher(
+            branchId: String, shiftDateIso: String, shiftType: ShiftSlot, note: String?,
+        ): Result<ShiftVoucher> {
+            loadGate?.await()
+            if (failLoad) return Result.failure(Exception("offline"))
+            return backing.getOrCreateOpenShiftVoucher(branchId, shiftDateIso, shiftType, note)
+        }
+
+        override suspend fun upsertVoucherItem(
+            voucherId: String, itemId: String, qtyBase: Double, note: String?,
+        ): Result<ShiftVoucherItem> {
+            writes += voucherId to qtyBase
+            writeGate?.await()
+            if (failWrite) return Result.failure(Exception("timeout"))
+            return backing.upsertVoucherItem(voucherId, itemId, qtyBase, note).map {
+                if (wrongItemOwner) it.copy(voucherId = "foreign") else it
+            }
+        }
+
+        override suspend fun removeVoucherItem(voucherId: String, itemId: String): Result<Unit> {
+            writeGate?.await()
+            return backing.removeVoucherItem(voucherId, itemId)
+        }
+
+        override suspend fun finalizeShiftVoucher(voucherId: String): Result<ShiftVoucher> {
+            finalizations++
+            finalizeGate?.await()
+            return backing.finalizeShiftVoucher(voucherId)
+        }
+    }
+
+    private fun PilotViewModel.syrup() = uiState.value.catalog.first { it.id == "item-syrup" }
+
+    @Test
+    fun presetDecrementFloorsBothDraftAndVoucherAtZero() = runTest {
+        val vm = PilotViewModel(ControlledVouchers(), this)
+        advanceUntilIdle()
+        val item = vm.syrup()
+        val step = item.presets.first().multiplierToBase
+        assertEquals(750.0, step)
+        for ((start, expected) in listOf(
+            0.0 to null, 0.5 to null, 100.0 to null, 750.0 to null, 1500.0 to 750.0, 0.75 to 0.5,
+        )) {
+            val delta = if (start == 0.75) 0.25 else step
+            if (start > 0) {
+                vm.addCustomQuantityToDraft(item, formatQuantity(start))
+                vm.setVoucherItemQuantity(item, formatQuantity(start))
+            }
+            vm.decreaseDraftQuantity(item.id, delta)
+            vm.decreaseVoucherQuantity(item.id, delta)
+            advanceUntilIdle()
+            assertEquals(listOfNotNull(expected), vm.uiState.value.shiftVoucher.items.map { it.qtyBase })
+            assertEquals(listOfNotNull(expected), vm.uiState.value.supervisorDraft.draftLines.map { it.quantityBase })
+            vm.removeDraftLine(item.id)
+            vm.removeVoucherItem(item.id)
+            advanceUntilIdle()
+        }
+    }
+
+    @Test
+    fun queuedTapsUseLatestQuantityAndAccurateBoundedNotes() = runTest {
+        val repo = ControlledVouchers()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = vm.syrup()
+        val gate = CompletableDeferred<Unit>()
+        repo.writeGate = gate
+        repeat(2) {
+            vm.addPresetToVoucher(item, item.presets.first())
+            vm.addPresetToDraft(item, item.presets.first())
+        }
+        advanceUntilIdle()
+        assertEquals(2, vm.uiState.value.shiftVoucher.pendingVoucherWrites)
+        assertEquals(listOf(750.0), repo.writes.map { it.second })
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1500.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+        assertNull(vm.uiState.value.shiftVoucher.items.single().note)
+        vm.addCustomQuantityToDraft(item, "۱/۵")
+        vm.addCustomQuantityToVoucher(item, "۱/۵")
+        vm.decreaseVoucherQuantity(item.id)
+        vm.decreaseVoucherQuantity(item.id, 750.0)
+        advanceUntilIdle()
+        assertEquals(listOf(750.0, 1500.0, 1501.5, 1500.5, 750.5), repo.writes.map { it.second })
+        assertEquals("۱۵۰۰ ${item.baseUnit} + ۱.۵ ${item.baseUnit}", vm.uiState.value.supervisorDraft.draftLines.single().displaySummary)
+        assertEquals(0, vm.uiState.value.shiftVoucher.pendingVoucherWrites)
+        val voucher = assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        val saved = repo.backing.getOrCreateOpenShiftVoucher(voucher.branchId, voucher.shiftDateIso, voucher.shiftType)
+            .getOrThrow().items.single()
+        assertEquals(750.5, saved.qtyBase)
+        assertNull(saved.note)
+        vm.removeVoucherItem(item.id)
+        vm.addCustomQuantityToVoucher(item, "۲")
+        advanceUntilIdle()
+        assertEquals(2.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+    }
+
+    @Test
+    fun fractionalStepsDoNotLeavePhantomLines() = runTest {
+        val vm = PilotViewModel(ControlledVouchers(), this)
+        advanceUntilIdle()
+        val item = vm.syrup()
+        val step = item.presets.first().copy(multiplierToBase = 0.05)
+        repeat(20) {
+            vm.addPresetToDraft(item, step)
+            vm.addPresetToVoucher(item, step)
+        }
+        advanceUntilIdle()
+        assertEquals(1.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+        assertEquals(1.0, vm.uiState.value.supervisorDraft.draftLines.single().quantityBase)
+        vm.decreaseDraftQuantity(item.id)
+        vm.decreaseVoucherQuantity(item.id)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.shiftVoucher.items.isEmpty())
+        assertTrue(vm.uiState.value.supervisorDraft.draftLines.isEmpty())
+    }
+
+    @Test
+    fun editingPreservesPrecisionAndInvalidOrOversizedTotalsNeverReachStorage() = runTest {
+        val repo = ControlledVouchers()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = vm.syrup()
+        vm.addCustomQuantityToVoucher(item, "۱٫۲۳۴")
+        advanceUntilIdle()
+        vm.setVoucherItemQuantity(item, formatQuantity(vm.uiState.value.shiftVoucher.items.single().qtyBase))
+        advanceUntilIdle()
+        assertEquals(1.234, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+        vm.setVoucherItemQuantity(item, "1000000")
+        vm.addCustomQuantityToDraft(item, "1000000")
+        vm.addCustomQuantityToDraft(item, "1")
+        vm.addCustomQuantityToVoucher(item, "1")
+        vm.upsertVoucherItem(item, Double.MAX_VALUE)
+        for (text in listOf("1,5", "۱٬۵", "1 2", "1,,2", "1e20", "0.0000004")) {
+            vm.addCustomQuantityToDraft(item, text)
+            vm.setVoucherItemQuantity(item, text)
+        }
+        advanceUntilIdle()
+        assertEquals(1_000_000.0, vm.uiState.value.supervisorDraft.draftLines.single().quantityBase)
+        assertEquals(1_000_000.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+        assertEquals(listOf(1.234, 1.234, 1_000_000.0), repo.writes.map { it.second })
+        assertNotNull(vm.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun initialLoadingAndFailureNeverRouteToDirectDispatch() = runTest {
+        val repo = ControlledVouchers()
+        val gate = CompletableDeferred<Unit>()
+        repo.loadGate = gate
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = vm.syrup()
+        fun tryAdding() {
+            val state = vm.uiState.value.shiftVoucher
+            assertTrue(state.usesVoucher)
+            assertNull(state.voucher)
+            vm.addPresetToVoucher(item, item.presets.first())
+            vm.addCustomQuantityToVoucher(item, "۲")
+            vm.finalizeActiveShiftVoucher()
+            assertTrue(vm.uiState.value.supervisorDraft.draftLines.isEmpty())
+        }
+        assertTrue(vm.uiState.value.shiftVoucher.isLoading)
+        tryAdding()
+        repo.failLoad = true
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.shiftVoucher.error)
+        tryAdding()
+        repo.failLoad = false
+        vm.loadActiveShiftVoucher()
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        assertTrue(repo.writes.isEmpty())
+        assertEquals(0, repo.finalizations)
+    }
+
+    @Test
+    fun delayedShiftInvalidatesPreviousVoucherEvenIfNewLoadFails() = runTest {
+        val repo = ControlledVouchers()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val old = assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        vm.confirmShift(ActiveShiftContext(old.branchId, old.shiftDateIso, old.shiftType, null, "سرشیفت"))
+        advanceUntilIdle()
+        val item = vm.syrup()
+        vm.addPresetToVoucher(item, item.presets.first())
+        advanceUntilIdle()
+        repo.failLoad = true
+        vm.updateDelayedEntry(true, "2024-01-03", ShiftSlot.NIGHT)
+        assertNull(vm.uiState.value.shiftVoucher.voucher)
+        assertTrue(vm.uiState.value.shiftVoucher.items.isEmpty())
+        vm.addCustomQuantityToVoucher(item, "۳")
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.shiftVoucher.error)
+        vm.removeVoucherItem(item.id)
+        vm.decreaseVoucherQuantity(item.id, 750.0)
+        vm.finalizeActiveShiftVoucher()
+        advanceUntilIdle()
+        assertEquals(listOf(old.id to 750.0), repo.writes)
+        assertEquals(0, repo.finalizations)
+        assertEquals(750.0, repo.backing.getOrCreateOpenShiftVoucher(old.branchId, old.shiftDateIso, old.shiftType)
+            .getOrThrow().items.single().qtyBase)
+        repo.failLoad = false
+        vm.loadActiveShiftVoucher()
+        advanceUntilIdle()
+        assertEquals("2024-01-03", vm.uiState.value.shiftVoucher.voucher?.shiftDateIso)
+        assertTrue(vm.uiState.value.shiftVoucher.items.isEmpty())
+    }
+
+    @Test
+    fun outOfOrderLoadsAndForeignWriteResponsesAreIgnored() = runTest {
+        val repo = ControlledVouchers()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val gate = CompletableDeferred<Unit>()
+        repo.loadGate = gate
+        vm.loadActiveShiftVoucher(shiftDateIso = "2024-01-01")
+        advanceUntilIdle()
+        val first = assertNotNull(vm.uiState.value.shiftVoucher.request)
+        repo.loadGate = null
+        vm.loadActiveShiftVoucher(shiftDateIso = "2024-01-02")
+        advanceUntilIdle()
+        val active = vm.uiState.value.shiftVoucher
+        assertTrue(assertNotNull(active.request).generation > first.generation)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("2024-01-02", active.voucher?.shiftDateIso)
+        assertEquals(active, vm.uiState.value.shiftVoucher)
+        repo.wrongItemOwner = true
+        vm.addCustomQuantityToVoucher(vm.syrup(), "۳")
+        advanceUntilIdle()
+        assertEquals(active, vm.uiState.value.shiftVoucher)
+    }
+
+    @Test
+    fun oldWriteAndRemoveCannotChangeNewVoucherOrItsPendingCount() = runTest {
+        val repo = ControlledVouchers()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = vm.syrup()
+        val gate = CompletableDeferred<Unit>()
+        repo.writeGate = gate
+        vm.addCustomQuantityToVoucher(item, "۳")
+        vm.addCustomQuantityToVoucher(item, "۵")
+        advanceUntilIdle()
+        vm.loadActiveShiftVoucher(shiftDateIso = "2024-01-01")
+        advanceUntilIdle()
+        val newState = vm.uiState.value.shiftVoucher
+        assertEquals(0, newState.pendingVoucherWrites)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(newState, vm.uiState.value.shiftVoucher)
+        assertEquals(listOf(3.0), repo.writes.map { it.second })
+        vm.addCustomQuantityToVoucher(item, "۲")
+        advanceUntilIdle()
+        vm.loadActiveShiftVoucher(shiftDateIso = "2024-01-02")
+        advanceUntilIdle()
+        vm.addCustomQuantityToVoucher(item, "۹")
+        advanceUntilIdle()
+        val removeGate = CompletableDeferred<Unit>()
+        repo.writeGate = removeGate
+        vm.removeVoucherItem(item.id)
+        advanceUntilIdle()
+        vm.loadActiveShiftVoucher(shiftDateIso = "2024-01-01")
+        advanceUntilIdle()
+        removeGate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(2.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+        assertEquals(0, vm.uiState.value.shiftVoucher.pendingVoucherWrites)
+    }
+
+    @Test
+    fun pendingSaveBlocksFinalizeAndRefreshCannotUnlockFinalization() = runTest {
+        val repo = ControlledVouchers()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = vm.syrup()
+        vm.addPresetToVoucher(item, item.presets.first())
+        advanceUntilIdle()
+        val gate = CompletableDeferred<Unit>()
+        repo.writeGate = gate
+        vm.addPresetToVoucher(item, item.presets.first())
+        vm.finalizeActiveShiftVoucher()
+        vm.refreshAll()
+        advanceUntilIdle()
+        assertEquals(0, repo.finalizations)
+        assertEquals(1, vm.uiState.value.shiftVoucher.pendingVoucherWrites)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(1500.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+        val finishing = CompletableDeferred<Unit>()
+        repo.finalizeGate = finishing
+        vm.finalizeActiveShiftVoucher()
+        vm.refreshAll()
+        vm.finalizeActiveShiftVoucher()
+        vm.removeVoucherItem(item.id)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.shiftVoucher.isFinalizing)
+        assertEquals(1, repo.finalizations)
+        finishing.complete(Unit)
+        advanceUntilIdle()
+        val locked = assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        assertEquals(ShiftVoucherStatus.FINALIZED, locked.status)
+        assertEquals(1500.0, locked.items.single().qtyBase)
+        assertEquals(-1500.0, repo.backing.getMovementHistory().getOrThrow().single { it.batchId == locked.id }.deltaBase)
+    }
+
+    @Test
+    fun failedSaveReleasesPendingCountAndAllowsRetry() = runTest {
+        val repo = ControlledVouchers()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        repo.failWrite = true
+        vm.addCustomQuantityToVoucher(vm.syrup(), "۲")
+        advanceUntilIdle()
+        assertEquals(0, vm.uiState.value.shiftVoucher.pendingVoucherWrites)
+        assertNotNull(vm.uiState.value.shiftVoucher.error)
+        assertTrue(vm.uiState.value.shiftVoucher.items.isEmpty())
+        repo.failWrite = false
+        vm.addCustomQuantityToVoucher(vm.syrup(), "۲")
+        advanceUntilIdle()
+        assertEquals(2.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+        assertNull(vm.uiState.value.shiftVoucher.error)
     }
 }

@@ -8,6 +8,7 @@ import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.ShiftVoucher
+import org.example.project.domain.model.ShiftSlot
 import org.example.project.domain.model.ShiftVoucherItem
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UnitPreset
@@ -132,13 +133,28 @@ data class AdminInventoryActions(
     val onCommitImport: () -> Unit,
 )
 
+data class VoucherRequest(
+    val generation: Long,
+    val branchId: String,
+    val date: String,
+    val slot: ShiftSlot,
+) {
+    fun matches(voucher: ShiftVoucher): Boolean =
+        voucher.branchId == branchId && voucher.shiftDateIso == date && voucher.shiftType == slot
+}
+
 data class ShiftVoucherUiState(
     val voucher: ShiftVoucher? = null,
     val items: List<ShiftVoucherItem> = emptyList(),
     val isLoading: Boolean = false,
     val isFinalizing: Boolean = false,
     val error: String? = null,
-)
+    val request: VoucherRequest? = null,
+    val pendingVoucherWrites: Int = 0,
+) {
+    // A missing voucher during load/failure must never enable direct dispatch.
+    val usesVoucher: Boolean get() = request != null || voucher != null
+}
 
 data class PilotUiState(
     val auth: AuthState = AuthState.LoggedOut,
