@@ -179,7 +179,9 @@ fun SupervisorDispatchScreen(
     onModeSwitch: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val edits = remember(draft.context, voucherState.voucher?.id, draft.restored) { QuantityEdits() }
+    val edits = remember(
+        draft.context?.copy(isDelayed = false), voucherState.voucher?.id, draft.restored,
+    ) { QuantityEdits() }
     var showMobileDraftSheet by remember { mutableStateOf(false) }
     var showFinalizeConfirm by remember(edits) { mutableStateOf(false) }
     var editingVoucherItem by remember(edits) { mutableStateOf<Pair<CatalogItem, Double>?>(null) }
@@ -1285,7 +1287,8 @@ private fun DraftReceiptContent(
     val status = AppThemeTokens.statusColors
     val activeVoucher = voucherState.voucher
     val isVoucherLocked = isVoucherMode && activeVoucher?.status == ShiftVoucherStatus.FINALIZED
-    val controlsEnabled = !isSubmitting && !restored &&
+    var pendingTarget by remember(shiftContext) { mutableStateOf<ActiveShiftContext?>(null) }
+    val controlsEnabled = pendingTarget == null && !isSubmitting && !restored &&
         (!isVoucherMode || voucherState.canEditQuantities(shiftContext))
     val now by produceState(localShiftTime()) {
         while (true) {
@@ -1301,7 +1304,6 @@ private fun DraftReceiptContent(
             ?.coerceAtMost(today)
             ?: today
     }
-    val selectedSlot = shiftContext?.shiftSlot ?: ShiftSlot.atHour(now.hour)
 
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()),
@@ -1414,6 +1416,57 @@ private fun DraftReceiptContent(
                             Text("تلاش مجدد", style = MaterialTheme.typography.labelSmall)
                         }
                     }
+                }
+            }
+        }
+
+        if (shiftContext != null) {
+            // Choose both parts of the key before loading or creating another voucher.
+            val target = pendingTarget ?: shiftContext
+            val canSwitch = !isSubmitting && !restored && !voucherState.isLoading &&
+                voucherState.pendingVoucherWrites == 0
+            fun select(next: ActiveShiftContext) {
+                val changesVoucher = next.shiftDateIso != shiftContext.shiftDateIso ||
+                    next.shiftSlot != shiftContext.shiftSlot
+                if (isVoucherMode && changesVoucher) {
+                    pendingTarget = next
+                } else {
+                    pendingTarget = null
+                    onUpdateDelayedEntry(next.isDelayed, next.shiftDateIso, next.shiftSlot)
+                }
+            }
+            DelayedEntryDatePicker(
+                isDelayed = target.isDelayed,
+                today = today,
+                selectedDate = pendingTarget?.let { LocalDate.parse(it.shiftDateIso) } ?: selectedDate,
+                selectedSlot = target.shiftSlot,
+                enabled = canSwitch,
+                onDelayedChange = { delayed ->
+                    val next = if (delayed) shiftContext.copy(isDelayed = true) else shiftContext.copy(
+                        isDelayed = false, shiftDateIso = today.toString(), shiftSlot = shiftContext.confirmedDuring,
+                    )
+                    select(next)
+                },
+                onDateChange = { select(target.copy(shiftDateIso = it.toString())) },
+                onSlotChange = { select(target.copy(shiftSlot = it)) },
+            )
+            if (pendingTarget != null) {
+                if (draftLines.isNotEmpty()) {
+                    Text(
+                        "اقلام در حواله ${shiftContext.shiftSlot.label} تاریخ ${formatShiftDate(shiftContext.shiftDateIso)} " +
+                            "می‌مانند و به حواله انتخابی منتقل نمی‌شوند.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = { onUpdateDelayedEntry(target.isDelayed, target.shiftDateIso, target.shiftSlot) },
+                        enabled = canSwitch,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("باز کردن حواله ${target.shiftSlot.label} • ${formatShiftDate(target.shiftDateIso)}")
+                    }
+                    TextButton(onClick = { pendingTarget = null }) { Text("انصراف") }
                 }
             }
         }
@@ -1546,26 +1599,6 @@ private fun DraftReceiptContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),
-            )
-        }
-
-        if (shiftContext != null) {
-            DelayedEntryDatePicker(
-                isDelayed = isDelayed,
-                today = today,
-                selectedDate = selectedDate,
-                selectedSlot = selectedSlot,
-                enabled = !isSubmitting && !restored,
-                onDelayedChange = { enabled ->
-                    val targetSlot = if (enabled) selectedSlot else shiftContext.confirmedDuring
-                    onUpdateDelayedEntry(enabled, selectedDate.toString(), targetSlot)
-                },
-                onDateChange = { newDate ->
-                    onUpdateDelayedEntry(true, newDate.toString(), selectedSlot)
-                },
-                onSlotChange = { newSlot ->
-                    onUpdateDelayedEntry(true, selectedDate.toString(), newSlot)
-                },
             )
         }
 
@@ -1796,7 +1829,7 @@ internal fun DelayedEntryDatePicker(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "این حواله با برچسب «ثبت با تأخیر» در پنل مدیر ثبت می‌شود.",
+                            text = "پیش از افزودن اقلام، تاریخ و شیفت حواله را بررسی کنید.",
                             style = MaterialTheme.typography.labelSmall,
                             color = status.lowContent,
                         )

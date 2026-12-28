@@ -15,6 +15,9 @@ sealed interface HistoryFeedEntry {
     ) : HistoryFeedEntry {
         override val key: String = "voucher-$batchId"
         override val sortTimestampIso: String = createdAtIso
+        val shift = lines.firstNotNullOfOrNull { it.voucherShift }
+        val title: String get() = shift?.let { "حواله ${it.slot.label}" } ?: "حواله شیفت"
+        val shiftDate: String? get() = shift?.let { formatShiftDate(it.dateIso) }
         val totalLines: Int get() = lines.size
         val note: String? get() = lines.firstOrNull { !it.note.isNullOrBlank() }?.note
     }

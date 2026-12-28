@@ -11,6 +11,7 @@ import io.ktor.http.HttpStatusCode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -20,7 +21,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.minus
+import kotlinx.datetime.plus
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import org.example.project.data.FakeInventoryRepository
 import org.example.project.data.InventoryRepository
 import org.example.project.data.voucherDiagnostic
@@ -30,9 +35,13 @@ import org.example.project.domain.model.ShiftVoucher
 import org.example.project.domain.model.ShiftVoucherItem
 import org.example.project.domain.model.ShiftVoucherStatus
 import org.example.project.domain.util.formatQuantity
+import org.example.project.domain.util.HistoryFeedEntry
+import org.example.project.domain.util.groupMovementsForHistory
+import org.example.project.domain.util.localShiftTime
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.MovementType
+import org.example.project.domain.model.StockMovementRecord
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UserRole
 import org.example.project.ui.screen.filterAdminItems
@@ -940,6 +949,120 @@ class PilotViewModelTest {
         advanceUntilIdle()
         assertEquals("2024-01-03", vm.uiState.value.shiftVoucher.voucher?.shiftDateIso)
         assertTrue(vm.uiState.value.shiftVoucher.canEditQuantities(vm.uiState.value.supervisorDraft.context))
+    }
+
+    @Test
+    fun delayedMorningTwoDaysAgoPreservesSavedLinesAcrossSwitchesAndFinalizes() = runTest {
+        val repo = ControlledVouchers()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val branch = assertNotNull(vm.uiState.value.shiftVoucher.voucher).branchId
+        val today = localShiftTime().date
+        val target = today.minus(2, DateTimeUnit.DAY).toString()
+        vm.confirmShift(ActiveShiftContext(branch, today.toString(), ShiftSlot.NIGHT, null, "سرشیفت"))
+        advanceUntilIdle()
+        val night = assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        val item = vm.syrup()
+        val gate = CompletableDeferred<Unit>()
+        repo.writeGate = gate
+        vm.addCustomQuantityToVoucher(item, "۳")
+        vm.addCustomQuantityToVoucher(item, "۲")
+        advanceUntilIdle()
+        vm.updateDelayedEntry(true, target, ShiftSlot.MORNING)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(night.id, vm.uiState.value.shiftVoucher.voucher?.id)
+        assertEquals(5.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+
+        vm.updateDelayedEntry(true, target, ShiftSlot.MORNING)
+        advanceUntilIdle()
+        val morning = assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        assertEquals(target, morning.shiftDateIso)
+        assertEquals(ShiftSlot.MORNING, morning.shiftType)
+        assertTrue(assertNotNull(vm.uiState.value.supervisorDraft.context).isDelayed)
+        assertTrue(morning.items.isEmpty())
+        vm.addCustomQuantityToVoucher(item, "۷")
+        advanceUntilIdle()
+        vm.updateDelayedEntry(false, target, ShiftSlot.NIGHT)
+        advanceUntilIdle()
+        assertEquals(5.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+        vm.updateDelayedEntry(true, target, ShiftSlot.MORNING)
+        advanceUntilIdle()
+        assertEquals(7.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+        vm.finalizeActiveShiftVoucher()
+        advanceUntilIdle()
+        val finalized = assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        assertEquals(morning.id, finalized.id)
+        assertEquals(ShiftVoucherStatus.FINALIZED, finalized.status)
+        assertEquals(-7.0, repo.getMovementHistory().getOrThrow().single { it.batchId == morning.id }.deltaBase)
+    }
+
+    @Test
+    fun finalizedVoucherHistoryShowsMorningOfSixDeyForOneOrMoreLines() = runTest {
+        val repo = ControlledVouchers()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val initial = assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        vm.confirmShift(ActiveShiftContext(initial.branchId, initial.shiftDateIso, ShiftSlot.NIGHT, null, "سرشیفت"))
+        vm.updateDelayedEntry(true, "2023-12-27", ShiftSlot.MORNING)
+        advanceUntilIdle()
+        val syrup = vm.syrup()
+        vm.addCustomQuantityToVoucher(syrup, "۲")
+        vm.addCustomQuantityToVoucher(vm.uiState.value.catalog.first { it.id != syrup.id }, "۳")
+        advanceUntilIdle()
+        vm.finalizeActiveShiftVoucher()
+        advanceUntilIdle()
+        val finalized = assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        assertEquals(ShiftVoucherStatus.FINALIZED, finalized.status)
+        val lines = repo.getMovementHistory().getOrThrow().filter { it.batchId == finalized.id }
+        assertEquals(2, lines.size)
+        for (size in 1..2) {
+            val entry = assertIs<HistoryFeedEntry.ConsolidatedVoucher>(
+                groupMovementsForHistory(lines.take(size)).single()
+            )
+            assertEquals(size, entry.totalLines)
+            assertEquals("حواله خروج • شیفت صبح", entry.title)
+            assertEquals("۱۴۰۲/۱۰/۰۶", entry.shiftDate)
+            assertEquals(finalized.finalizedAtIso, entry.sortTimestampIso)
+        }
+    }
+
+    @Test
+    fun historyDecodesEmbeddedNightShiftWithoutUsingPostingDateAsShiftDate() {
+        val row = Json.decodeFromString<StockMovementRecord>(
+            """{
+                "id":"m1","item_id":"i1","batch_id":"v1","dispatch_id":null,
+                "movement_type":"DISPATCH","delta_base":-2,"reported_by":"u1",
+                "created_at":"2023-12-29T20:00:00Z",
+                "shift_vouchers":{"shift_date":"2023-12-27","shift_type":"NIGHT"}
+            }"""
+        )
+        val entry = assertIs<HistoryFeedEntry.ConsolidatedVoucher>(groupMovementsForHistory(listOf(row)).single())
+        assertEquals("حواله خروج • شیفت شب", entry.title)
+        assertEquals("۱۴۰۲/۱۰/۰۶", entry.shiftDate)
+        val missing = entry.copy(lines = listOf(row.copy(voucherShift = null)))
+        assertEquals("حواله تجمیعی", missing.title)
+        assertNull(missing.shiftDate)
+    }
+
+    @Test
+    fun invalidOrFutureDelayedDateLeavesActiveVoucherAndContextIntact() = runTest {
+        val vm = PilotViewModel(ControlledVouchers(), this)
+        advanceUntilIdle()
+        val initial = assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        val context = ActiveShiftContext(initial.branchId, initial.shiftDateIso, initial.shiftType, null, "سرشیفت")
+        vm.confirmShift(context)
+        advanceUntilIdle()
+        vm.addCustomQuantityToVoucher(vm.syrup(), "۴")
+        advanceUntilIdle()
+        val before = vm.uiState.value.shiftVoucher
+        for (date in listOf("2025-02-29", localShiftTime().date.plus(1, DateTimeUnit.DAY).toString())) {
+            vm.updateDelayedEntry(true, date, ShiftSlot.MORNING)
+            advanceUntilIdle()
+            assertEquals(context, vm.uiState.value.supervisorDraft.context)
+            assertEquals(before, vm.uiState.value.shiftVoucher)
+            assertNotNull(vm.uiState.value.errorMessage)
+        }
     }
 
     @Test

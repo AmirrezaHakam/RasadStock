@@ -1,4 +1,4 @@
-﻿package org.example.project.domain.model
+package org.example.project.domain.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -39,6 +39,12 @@ data class DispatchDraftLine(
 )
 
 @Serializable
+data class VoucherShift(
+    @SerialName("shift_date") val dateIso: String,
+    @SerialName("shift_type") val slot: ShiftSlot,
+)
+
+@Serializable
 data class StockMovementRecord(
     val id: String,
     @SerialName("item_id") val itemId: String,
@@ -51,6 +57,7 @@ data class StockMovementRecord(
     val note: String? = null,
     @SerialName("created_at") val createdAtIso: String? = null,
     @SerialName("branch_id") val branchId: String? = null,
+    @SerialName("shift_vouchers") val voucherShift: VoucherShift? = null,
 )
 
 @Serializable

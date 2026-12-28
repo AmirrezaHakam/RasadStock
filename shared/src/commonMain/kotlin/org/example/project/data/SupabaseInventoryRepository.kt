@@ -805,11 +805,14 @@ class SupabaseInventoryRepository(
 
     override suspend fun getMovementHistory(limit: Int): Result<List<StockMovementRecord>> = runCatching {
         val branchId = requireBranchId()
-        val rows = client.from(TABLE_STOCK_MOVEMENTS).select {
+        // batch_id references one shift voucher. Its work date can precede the ledger timestamp.
+        val rows = client.from(TABLE_STOCK_MOVEMENTS).select(
+            Columns.list("*,shift_vouchers(shift_date,shift_type)"),
+        ) {
             filter { eq("branch_id", branchId) }
             order("created_at", Order.DESCENDING)
             this.limit(limit.toLong())
-        }.decodeList<MovementRow>()
+        }.decodeList<StockMovementRecord>()
         if (rows.isEmpty()) return@runCatching emptyList()
 
         val itemIds = rows.map { it.itemId }.distinct()
@@ -821,21 +824,7 @@ class SupabaseInventoryRepository(
             }.decodeList<ItemNameRow>().associate { it.id to it.name }
         }
 
-        rows.map { row ->
-            StockMovementRecord(
-                id = row.id,
-                itemId = row.itemId,
-                itemName = itemNames[row.itemId].orEmpty(),
-                dispatchId = row.dispatchId,
-                batchId = row.batchId,
-                deltaBase = row.deltaBase,
-                movementType = row.movementType,
-                reportedBy = row.reportedBy,
-                note = row.note,
-                createdAtIso = row.createdAt,
-                branchId = row.branchId,
-            )
-        }
+        rows.map { row -> row.copy(itemName = itemNames[row.itemId].orEmpty()) }
     }
 
     private suspend fun findShiftVoucher(

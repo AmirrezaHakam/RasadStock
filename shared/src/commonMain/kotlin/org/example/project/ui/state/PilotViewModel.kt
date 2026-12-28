@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
 import org.example.project.config.AppBuildConfig
 import org.example.project.data.FakeInventoryRepository
 import org.example.project.data.InventoryRepository
@@ -146,15 +147,27 @@ class PilotViewModel(
     }
 
     fun updateDelayedEntry(isDelayed: Boolean, shiftDateIso: String, shiftSlot: ShiftSlot) {
-        val draft = _uiState.value.supervisorDraft
+        val state = _uiState.value
+        val draft = state.supervisorDraft
         val current = draft.context ?: return
-        if (draft.isSubmitting || draft.restored || _uiState.value.shiftVoucher.isFinalizing) return
-        val today = localShiftTime().date.toString()
+        val active = state.shiftVoucher
+        if (draft.isSubmitting || draft.restored || active.isFinalizing) return
+        val today = localShiftTime().date
+        val date = if (isDelayed) runCatching { LocalDate.parse(shiftDateIso) }.getOrNull() else today
+        if (date == null || date > today) {
+            _uiState.update { it.copy(errorMessage = "تاریخ شیفت باید معتبر و حداکثر امروز باشد.") }
+            return
+        }
         val updated = current.copy(
             isDelayed = isDelayed,
-            shiftDateIso = if (isDelayed) shiftDateIso else today,
+            shiftDateIso = date.toString(),
             shiftSlot = shiftSlot,
         )
+        val sameVoucher = active.request?.matchesContext(updated) == true
+        if (!sameVoucher && active.pendingVoucherWrites > 0) {
+            _uiState.update { it.copy(errorMessage = "پس از ذخیره اقلام، شیفت را تغییر دهید.") }
+            return
+        }
         runCatching {
             records?.confirm(updated)
             _uiState.update {
@@ -168,10 +181,12 @@ class PilotViewModel(
             if (_uiState.value.supervisorDraft.draftLines.isNotEmpty() || requestId != null) {
                 persistDraft()
             }
-        }.onFailure { storageError() }
+        }.onFailure {
+            storageError()
+            return
+        }
         // The delayed flag alone does not change the voucher key.
-        val active = _uiState.value.shiftVoucher
-        if (active.canEditQuantities(updated) || (active.isLoading && active.request?.matchesContext(updated) == true)) return
+        if (sameVoucher && (active.voucher != null || active.isLoading)) return
         loadActiveShiftVoucher(updated.branchId, updated.shiftDateIso, updated.shiftSlot)
     }
 

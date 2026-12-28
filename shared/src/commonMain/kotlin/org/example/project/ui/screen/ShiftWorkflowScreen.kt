@@ -1169,6 +1169,7 @@ internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, r
     var error by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     val historyEntries = remember(movements) { groupMovementsForHistory(movements) }
+    val hasVouchers = lists.isNotEmpty() || historyEntries.any { it is HistoryFeedEntry.ConsolidatedVoucher }
     var selectedPeriod by rememberSaveable(branch) { mutableStateOf(SummaryPeriod.SEVEN_DAYS) }
     val today = localShiftTime().date
     var customFrom by rememberSaveable(branch) {
@@ -1218,8 +1219,9 @@ internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, r
         loading = true
         val result = repository.shiftLists(branch)
         result.onSuccess { lists = it }
-        repository.getMovementHistory(limit = 100).onSuccess { movements = it }
-        error = result.isFailure
+        val history = repository.getMovementHistory(limit = 100)
+        history.onSuccess { movements = it }
+        error = result.isFailure || history.isFailure
         loading = false
     }
 
@@ -1275,9 +1277,9 @@ internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, r
                     },
                 )
             }
-            if (loading && lists.isEmpty()) {
+            if (loading && !hasVouchers) {
                 items(3) { RasadCard(Modifier.fillMaxWidth()) { ShiftSkeleton() } }
-            } else if (error || (!loading && lists.isEmpty())) {
+            } else if (error || !hasVouchers) {
                 item(key = "feed-empty-or-error") {
                     RasadCard(Modifier.fillMaxWidth()) {
                         if (error) {
@@ -1370,7 +1372,7 @@ private fun ConsolidatedVoucherHistoryCard(entry: HistoryFeedEntry.ConsolidatedV
                     contentColor = status.healthyContent,
                 ) {
                     Text(
-                        text = "حواله تجمیعی",
+                        text = entry.title,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -1390,7 +1392,7 @@ private fun ConsolidatedVoucherHistoryCard(entry: HistoryFeedEntry.ConsolidatedV
                 }
             }
             Text(
-                text = "کد حواله: ${entry.batchId.take(8)} • ${formatShiftDate(entry.createdAtIso.take(10))}",
+                text = "کد حواله: ${entry.batchId.take(8)}" + (entry.shiftDate?.let { " • $it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurface,
             )

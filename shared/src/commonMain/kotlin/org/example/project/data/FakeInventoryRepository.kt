@@ -754,6 +754,7 @@ class FakeInventoryRepository(
                 itemName = itemNames[line.itemId].orEmpty(),
                 dispatchId = null,
                 batchId = voucher.id,
+                voucherShift = VoucherShift(voucher.shiftDateIso, voucher.shiftType),
                 deltaBase = -line.qtyBase,
                 movementType = MovementType.DISPATCH,
                 reportedBy = session.profile.id,
