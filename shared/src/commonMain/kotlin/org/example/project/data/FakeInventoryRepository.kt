@@ -100,7 +100,7 @@ class FakeInventoryRepository(
         }
     }
 
-    override suspend fun shiftLists(branch: String) = runCatching {
+    override suspend fun shiftLists(branch: String, beforeDate: String?, limit: Int) = runCatching {
         require(branch == requireBranchId())
         val legacy = dispatches.filter { it.branchId == branch }.groupBy { it.date() to it.slot() }.map { (key, records) ->
             val latest = records.maxBy { it.submittedAtIso.orEmpty() }
@@ -114,6 +114,9 @@ class FakeInventoryRepository(
             )
         }
         mergeShiftLists(branch, legacy, finalizedShifts(branch)) { shiftItems(it).getOrThrow() }
+            .filter { beforeDate == null || it.date < beforeDate }
+            .sortedWith(compareByDescending<ShiftList> { it.date }.thenByDescending { it.slot })
+            .take(limit)
     }
 
     override suspend fun shiftItems(list: ShiftList) = runCatching {

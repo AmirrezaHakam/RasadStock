@@ -33,23 +33,33 @@ internal suspend fun mergeShiftLists(
         val previous = cards[key]
         val items = if (previous == null) voucher.items.sortedBy { it.name }
             else (dispatchItems(previous) + voucher.items).shiftTotals()
-        val finalized = requireNotNull(parseInstantOrNull(voucher.finalizedAt))
-        val delayed = localShiftTime(finalized, "Asia/Tehran").date.toString() > voucher.date
-        val newerDispatch = previous?.takeIf { (parseInstantOrNull(it.lastUpdated) ?: finalized) > finalized }
-        cards[key] = ShiftList(
-            branchId = branch, date = voucher.date, slot = voucher.slot,
-            supervisorName = newerDispatch?.supervisorName?.takeIf { it.isNotBlank() }
-                ?: voucher.supervisor.ifBlank { previous?.supervisorName.orEmpty() },
-            lastUpdated = newerDispatch?.lastUpdated ?: voucher.finalizedAt,
-            submissions = (previous?.submissions ?: 0) + 1,
-            itemCount = items.size,
-            totalQuantity = items.sumOf { it.quantity },
-            hasDelayedEntry = delayed || previous?.hasDelayedEntry == true,
-            voucherId = voucher.id,
-            consolidatedItems = items,
+        cards[key] = finalizedShiftCard(
+            branch, voucher.id, voucher.date, voucher.slot, voucher.finalizedAt, voucher.supervisor,
+            previous, items.size, items,
         )
     }
     return cards.values.sortedByDescending { it.lastUpdated }
+}
+
+internal fun finalizedShiftCard(
+    branch: String, id: String, date: String, slot: ShiftSlot, finalizedAt: String, supervisor: String,
+    previous: ShiftList?, itemCount: Int, items: List<ShiftItem>? = null,
+): ShiftList {
+    val finalized = requireNotNull(parseInstantOrNull(finalizedAt))
+    val delayed = localShiftTime(finalized, "Asia/Tehran").date.toString() > date
+    val newerDispatch = previous?.takeIf { (parseInstantOrNull(it.lastUpdated) ?: finalized) > finalized }
+    return ShiftList(
+        branchId = branch, date = date, slot = slot,
+        supervisorName = newerDispatch?.supervisorName?.takeIf { it.isNotBlank() }
+            ?: supervisor.ifBlank { previous?.supervisorName.orEmpty() },
+        lastUpdated = newerDispatch?.lastUpdated ?: finalizedAt,
+        submissions = (previous?.submissions ?: 0) + 1,
+        itemCount = itemCount,
+        totalQuantity = items?.sumOf { it.quantity },
+        hasDelayedEntry = delayed || previous?.hasDelayedEntry == true,
+        voucherId = id,
+        consolidatedItems = items,
+    )
 }
 
 sealed interface HistoryFeedEntry {

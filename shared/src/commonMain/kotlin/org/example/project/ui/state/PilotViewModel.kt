@@ -15,6 +15,8 @@ import org.example.project.domain.util.stockAdjustmentQuantity
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -57,6 +59,7 @@ import org.example.project.domain.util.toPersianDigits
 import org.example.project.domain.util.validateUnitPresetInput
 
 private const val INVALID_QUANTITY = "مقدار وارد شده معتبر نیست یا خارج از محدوده است."
+private const val SHIFT_PAGE_SIZE = 30
 private const val CHECK_FINALIZATION = "نتیجه ثبت نهایی مشخص نیست. برای ادامه، وضعیت حواله را دوباره بررسی کنید."
 private const val NETWORK_ERROR_MESSAGE = "ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید."
 private const val SESSION_EXPIRED_MESSAGE = "نشست کاربری شما منقضی شد. لطفاً دوباره وارد شوید."
@@ -326,6 +329,7 @@ class PilotViewModel(
             it.copy(
                 auth = AuthState.Authenticated(session),
                 isDemoMode = true,
+                historyByBranch = emptyMap(),
                 errorMessage = null,
                 successMessage = null,
                 supervisorDraft = SupervisorDraftState(),
@@ -348,6 +352,7 @@ class PilotViewModel(
         _uiState.update {
             it.copy(
                 auth = AuthState.SigningIn,
+                historyByBranch = emptyMap(),
                 supervisorDraft = SupervisorDraftState(),
                 shiftVoucher = ShiftVoucherUiState(),
                 openInDispatchMode = false,
@@ -492,7 +497,7 @@ class PilotViewModel(
         loadCatalog()
         if (session.isAdmin) {
             loadManagerData()
-            loadAdminCatalog()
+            refreshLoadedHistory(session)
         }
         val activeBranch = session.activeBranchId
         if (activeBranch != null && (!session.isAdmin || _uiState.value.shiftVoucher.usesVoucher)) {
@@ -502,6 +507,69 @@ class PilotViewModel(
                 shiftDateIso = ctx?.shiftDateIso,
                 shiftSlot = ctx?.shiftSlot,
             )
+        }
+    }
+
+    private fun refreshLoadedHistory(session: UserSession) {
+        val branch = session.activeBranchId ?: return
+        if (branch in _uiState.value.historyByBranch) loadHistory(branch, refresh = true)
+    }
+
+    fun loadHistory(branch: String, refresh: Boolean = false, more: Boolean = false) {
+        val owner = _uiState.value.auth as? AuthState.Authenticated ?: return
+        if (!owner.session.isAdmin || owner.session.activeBranchId != branch) return
+        val started = _uiState.updateAndGet { state ->
+            if (state.auth !== owner) return
+            val old = state.historyByBranch[branch] ?: HistoryFeedState()
+            if (more) {
+                if (!old.hasMore || old.loadingShifts) return
+            } else if (!refresh && old.generation != 0L) return
+            val next = old.copy(
+                generation = if (more) old.generation else old.generation + 1,
+                loadingShifts = true, shiftsFailed = false,
+                loadingMovements = !more || old.loadingMovements,
+                movementsFailed = more && old.movementsFailed,
+            )
+            state.copy(historyByBranch = state.historyByBranch + (branch to next))
+        }.historyByBranch.getValue(branch)
+
+        fun publish(change: (HistoryFeedState) -> HistoryFeedState) {
+            _uiState.update { state ->
+                val current = state.historyByBranch[branch]
+                if (state.auth !== owner || current?.generation != started.generation) state
+                else state.copy(historyByBranch = state.historyByBranch + (branch to change(current)))
+            }
+        }
+
+        scope.launch {
+            coroutineScope {
+                val shifts = async {
+                    val cursor = if (more) started.lists.last().date else null
+                    val result = repository.shiftLists(branch, cursor, SHIFT_PAGE_SIZE + 1)
+                    publish { feed ->
+                        val rows = result.getOrNull()
+                            ?: return@publish feed.copy(loadingShifts = false, shiftsFailed = true)
+                        // Never split the two slots of one day across a date cursor.
+                        val boundary = rows.getOrNull(SHIFT_PAGE_SIZE)?.date
+                        val page = rows.takeWhile { it.date != boundary }
+                        feed.copy(
+                            lists = if (more) feed.lists + page else page,
+                            loadingShifts = false, hasMore = boundary != null,
+                        )
+                    }
+                }
+                val movements = if (more) null else async {
+                    val result = repository.getMovementHistory(limit = 100)
+                    publish { feed ->
+                        feed.copy(
+                            movements = result.getOrElse { feed.movements },
+                            loadingMovements = false, movementsFailed = result.isFailure,
+                        )
+                    }
+                }
+                shifts.await()
+                movements?.await()
+            }
         }
     }
 
@@ -579,18 +647,34 @@ class PilotViewModel(
         }
     }
 
-    fun loadCatalog() = loadInventory(
-        generation = PilotUiState::catalogGeneration,
-        begin = { it.copy(catalogGeneration = it.catalogGeneration + 1, isCatalogLoading = true, catalogError = null) },
-        fetch = repository::getCatalogWithPresets,
-    ) { state, result ->
-        val error = result.exceptionOrNull()?.userMessage("بارگذاری فهرست کالا ناموفق بود.")
-        state.copy(
-            catalog = result.getOrElse { state.catalog },
-            isCatalogLoading = false,
-            catalogError = error,
-            errorMessage = if (error != null && state.catalog.isNotEmpty()) error else state.errorMessage,
-        )
+    fun loadAdminCatalog() {
+        if ((_uiState.value.auth as? AuthState.Authenticated)?.session?.isAdmin == true) loadCatalog()
+    }
+
+    fun loadCatalog() {
+        val admin = (_uiState.value.auth as? AuthState.Authenticated)?.session?.isAdmin ?: return
+        loadInventory(
+            generation = PilotUiState::catalogGeneration,
+            begin = { state ->
+                if ((state.auth as? AuthState.Authenticated)?.session?.isAdmin != admin) null
+                else state.copy(
+                    catalogGeneration = state.catalogGeneration + 1,
+                    isCatalogLoading = true, catalogError = null,
+                    admin = if (admin) state.admin.copy(isLoading = true) else state.admin,
+                )
+            },
+            fetch = { if (admin) repository.getAdminCatalog() else repository.getCatalogWithPresets() },
+        ) { state, result ->
+            val error = result.exceptionOrNull()?.userMessage("بارگذاری فهرست کالا ناموفق بود.")
+            val items = result.getOrNull()
+            state.copy(
+                catalog = items?.filter { it.isActive } ?: state.catalog,
+                isCatalogLoading = false,
+                catalogError = error,
+                admin = if (admin) state.admin.copy(items = items ?: state.admin.items, isLoading = false) else state.admin,
+                errorMessage = if (error != null && (admin || state.catalog.isNotEmpty())) error else state.errorMessage,
+            )
+        }
     }
 
     fun setShiftLabel(label: String) {
@@ -789,7 +873,7 @@ class PilotViewModel(
                 )
             }
             if (reconciling && _uiState.value.ownsVoucher(loading) &&
-                _uiState.value.shiftVoucher.voucher?.status == ShiftVoucherStatus.FINALIZED) loadManagerData()
+                _uiState.value.shiftVoucher.voucher?.status == ShiftVoucherStatus.FINALIZED) refreshAfterFinalization()
         }
     }
 
@@ -941,7 +1025,15 @@ class PilotViewModel(
                     )
                 }
             }
-            if (finalized != null && _uiState.value.ownsVoucher(owner)) loadManagerData()
+            if (finalized != null && _uiState.value.ownsVoucher(owner)) refreshAfterFinalization()
+        }
+    }
+
+    private fun refreshAfterFinalization() {
+        val session = (_uiState.value.auth as? AuthState.Authenticated)?.session ?: return
+        if (session.isAdmin) {
+            loadManagerData()
+            refreshLoadedHistory(session)
         }
     }
 
@@ -1224,23 +1316,8 @@ class PilotViewModel(
                     },
                 )
             }
+            if (result.isSuccess && _uiState.value.auth === state.auth) refreshLoadedHistory(session)
         }
-    }
-
-    fun loadAdminCatalog() = loadInventory(
-        generation = PilotUiState::adminCatalogGeneration,
-        begin = {
-            if ((it.auth as? AuthState.Authenticated)?.session?.isAdmin != true) null else it.copy(
-                adminCatalogGeneration = it.adminCatalogGeneration + 1,
-                admin = it.admin.copy(isLoading = true),
-            )
-        },
-        fetch = repository::getAdminCatalog,
-    ) { state, result ->
-        state.copy(
-            admin = state.admin.copy(items = result.getOrElse { state.admin.items }, isLoading = false),
-            errorMessage = result.exceptionOrNull()?.userMessage("بارگذاری فهرست مدیریتی ناموفق بود.") ?: state.errorMessage,
-        )
     }
 
     fun beginCreateCatalogItem() {
@@ -1444,7 +1521,6 @@ class PilotViewModel(
                             },
                         )
                     }
-                    loadAdminCatalog()
                     loadCatalog()
                     loadManagerData()
                 },
@@ -1476,7 +1552,6 @@ class PilotViewModel(
                             successMessage = if (item.isActive) "کالا غیرفعال شد." else "کالا فعال شد.",
                         )
                     }
-                    loadAdminCatalog()
                     loadCatalog()
                 },
                 onFailure = { error ->
@@ -1554,7 +1629,6 @@ class PilotViewModel(
                             successMessage = "«${toPersianDigits("$count")}» کالا ثبت یا به‌روزرسانی شد.",
                         )
                     }
-                    loadAdminCatalog()
                     loadCatalog()
                     loadManagerData()
                 },

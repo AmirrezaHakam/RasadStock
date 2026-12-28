@@ -13,6 +13,10 @@ import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.time.TimeSource
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.flow.flow
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.postgrest
@@ -22,8 +26,7 @@ import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.query.Columns
 import org.example.project.domain.util.localShiftTime
-import org.example.project.domain.util.FinalizedShift
-import org.example.project.domain.util.mergeShiftLists
+import org.example.project.domain.util.finalizedShiftCard
 import org.example.project.domain.util.shiftTotals
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Clock
@@ -51,25 +54,35 @@ class SupabaseInventoryRepository(
     private val client: SupabaseClient,
 ) : InventoryRepository {
 
-    private var activeBranchId: String? = null
+    private class ValidatedSession(val auth: SessionStatus.Authenticated, val session: UserSession) {
+        val validatedAt = TimeSource.Monotonic.markNow()
+    }
+
+    private val sessionMutex = Mutex()
+    @Volatile private var validated: ValidatedSession? = null
+    @Volatile private var activeBranchId: String? = null
     @Volatile private var explicitSignOut = false
 
     override suspend fun signIn(email: String, password: String): Result<UserSession> = runCatching {
+        validated = null
+        activeBranchId = null
         explicitSignOut = false
         client.auth.signInWith(Email) {
             this.email = email
             this.password = password
         }
-        activeBranchId = null
-        buildSession(preferredBranchId = null) ?: error("Signed in but profile was not found")
+        sessionContext(refresh = true) ?: error("Signed in but profile was not found")
     }
 
     override fun observeSessionExpired(): Flow<Unit> = flow {
         var wasAuthenticated = false
         client.auth.sessionStatus.collect { status ->
+            if (client.auth.sessionStatus.value !== status) return@collect
+            if (validated?.auth !== status) validated = null
             when (status) {
                 is SessionStatus.Authenticated -> wasAuthenticated = true
                 is SessionStatus.NotAuthenticated -> {
+                    activeBranchId = null
                     // SDK 3.9 also sets isSignOut when a rejected refresh clears the session.
                     if (wasAuthenticated && !explicitSignOut && client.auth.sessionStatus.value == status) emit(Unit)
                     wasAuthenticated = false
@@ -81,6 +94,7 @@ class SupabaseInventoryRepository(
 
     override suspend fun signOut(): Result<Unit> = runCatching {
         explicitSignOut = true
+        validated = null
         activeBranchId = null
         try {
             client.auth.signOut()
@@ -127,20 +141,45 @@ class SupabaseInventoryRepository(
     }
 
     override suspend fun currentSession(): Result<UserSession?> = runCatching {
+        sessionContext(refresh = true)
+    }
+
+    private suspend fun sessionContext(refresh: Boolean = false, target: String? = null): UserSession? = sessionMutex.withLock {
         client.auth.awaitInitialization()
-        if (explicitSignOut) return@runCatching null
-        check(client.auth.sessionStatus.value !is SessionStatus.RefreshFailure) {
+        val status = client.auth.sessionStatus.value
+        if (explicitSignOut || status !is SessionStatus.Authenticated) validated = null
+        check(status !is SessionStatus.RefreshFailure) {
             "تمدید نشست در حال انجام است. پس از برقراری ارتباط دوباره تلاش کنید."
         }
-        buildSession(preferredBranchId = activeBranchId)
+        if (explicitSignOut || status !is SessionStatus.Authenticated) return@withLock null
+        if (status.session.expiresAt <= Clock.System.now()) {
+            validated = null
+            error("نشست کاربری منقضی شده است. دوباره وارد شوید.")
+        }
+        val cached = validated
+        // Token/role changes replace the SDK status. Bound server-side membership staleness too.
+        if (!refresh && target == null && cached?.auth === status &&
+            cached.session.activeBranchId == activeBranchId && cached.validatedAt.elapsedNow() < 1.minutes
+        ) return@withLock cached.session
+        validated = null
+        val previous = activeBranchId
+        val session = buildSession(target ?: previous) ?: return@withLock null
+        check(!explicitSignOut && client.auth.sessionStatus.value === status) { "نشست تغییر کرده است." }
+        if (!refresh && target == null && previous != null) {
+            check(session.activeBranchId == previous) { "دسترسی به شعبه تغییر کرده است. دوباره وارد شوید." }
+        }
+        if (target != null) {
+            require(session.canAccessBranch(target)) { "دسترسی به این شعبه مجاز نیست." }
+            require(session.activeBranchId == target && session.activeBranch != null) { "شعبه انتخاب‌شده در دسترس نیست." }
+        }
+        activeBranchId = session.activeBranchId
+        validated = ValidatedSession(status, session)
+        session
     }
 
     override suspend fun setActiveBranch(branchId: String): Result<UserSession> = runCatching {
-        val session = buildSession(preferredBranchId = activeBranchId)
+        sessionContext(target = branchId)
             ?: error("Authentication required")
-        require(session.canAccessBranch(branchId)) { "دسترسی به این شعبه مجاز نیست." }
-        buildSession(preferredBranchId = branchId)
-            ?: error("شعبه انتخاب‌شده در دسترس نیست.")
     }
 
     override suspend fun getCatalogWithPresets(): Result<List<CatalogItem>> = runCatching {
@@ -237,7 +276,7 @@ class SupabaseInventoryRepository(
 
     private suspend fun requirePresetItem(itemId: String) {
         val branchId = requireAdminSession().activeBranchId ?: error("شعبه فعال انتخاب نشده است.")
-        val item = client.from(TABLE_ITEMS).select {
+        val item = client.from(TABLE_ITEMS).select(Columns.list("id,name")) {
             filter {
                 eq("branch_id", branchId)
                 eq("id", itemId)
@@ -417,10 +456,14 @@ class SupabaseInventoryRepository(
 
     override suspend fun getReorderSummary(): Result<List<ReorderSummaryItem>> = runCatching {
         val branchId = requireBranchId()
-        client.from(TABLE_REORDER_SUMMARY).select {
-            filter { eq("branch_id", branchId) }
-            order("est_days_remaining", Order.ASCENDING)
-        }.decodeList()
+        readPages { first, last ->
+            client.from(TABLE_REORDER_SUMMARY).select {
+                filter { eq("branch_id", branchId) }
+                order("est_days_remaining", Order.ASCENDING)
+                order("item_id", Order.ASCENDING)
+                range(first, last)
+            }.decodeList<ReorderSummaryItem>()
+        }
     }
 
     override suspend fun getItemOutflowReport(itemId: String, days: Int): Result<ItemOutflowReport> = runCatching {
@@ -476,13 +519,7 @@ class SupabaseInventoryRepository(
         }.decodeList<MovementRow>()
 
         val itemIds = movements.map { it.itemId }.distinct()
-        val itemNames = if (itemIds.isEmpty()) {
-            emptyMap()
-        } else {
-            client.from(TABLE_ITEMS).select {
-                filter { isIn("id", itemIds) }
-            }.decodeList<ItemNameRow>().associate { it.id to it.name }
-        }
+        val itemNames = itemNames(itemIds)
 
         val userIds = (dispatches.map { it.submittedBy } + movements.map { it.reportedBy }).distinct()
         val userNames = profileNames(userIds)
@@ -596,7 +633,6 @@ class SupabaseInventoryRepository(
             ?: branches.firstOrNull()?.id
 
         if (explicitSignOut || client.auth.currentUserOrNull()?.id != user.id) return null
-        activeBranchId = resolvedBranchId
         return UserSession(
             profile = profile,
             branches = branches,
@@ -606,7 +642,7 @@ class SupabaseInventoryRepository(
     }
 
     private suspend fun requireBranchId(): String =
-        activeBranchId ?: currentSession().getOrThrow()?.activeBranchId
+        sessionContext()?.activeBranchId
         ?: error("شعبه فعال انتخاب نشده است.")
 
     private suspend fun requireAdminSession(): UserSession {
@@ -615,21 +651,42 @@ class SupabaseInventoryRepository(
         return session
     }
 
+    private suspend fun <T> readPages(limit: Int = Int.MAX_VALUE, fetch: suspend (Long, Long) -> List<T>): List<T> {
+        val rows = mutableListOf<T>()
+        while (rows.size < limit) {
+            val size = minOf(500, limit - rows.size)
+            val first = rows.size.toLong()
+            val page = fetch(first, first + size - 1)
+            rows += page
+            if (page.size < size) break
+        }
+        return rows
+    }
+
     private suspend fun fetchCatalogRows(branchId: String, activeOnly: Boolean): List<CatalogItemRow> =
-        client.from(TABLE_ITEMS).select {
-            filter {
-                eq("branch_id", branchId)
-                if (activeOnly) eq("is_active", true)
-            }
-            order("name", Order.ASCENDING)
-        }.decodeList()
+        readPages { first, last ->
+            client.from(TABLE_ITEMS).select {
+                filter {
+                    eq("branch_id", branchId)
+                    if (activeOnly) eq("is_active", true)
+                }
+                order("name", Order.ASCENDING)
+                order("id", Order.ASCENDING)
+                range(first, last)
+            }.decodeList<CatalogItemRow>()
+        }
 
     private suspend fun loadPresets(itemIds: List<String>): Map<String, List<UnitPreset>> {
-        if (itemIds.isEmpty()) return emptyMap()
-        return client.from(TABLE_ITEM_UNIT_PRESETS).select {
-            filter { isIn("item_id", itemIds) }
-            order("sort_order", Order.ASCENDING)
-        }.decodeList<UnitPreset>().groupBy { it.itemId }
+        return itemIds.distinct().chunked(80).flatMap { ids ->
+            readPages { first, last ->
+                client.from(TABLE_ITEM_UNIT_PRESETS).select {
+                    filter { isIn("item_id", ids) }
+                    order("sort_order", Order.ASCENDING)
+                    order("id", Order.ASCENDING)
+                    range(first, last)
+                }.decodeList<UnitPreset>()
+            }
+        }.groupBy { it.itemId }
     }
 
     override suspend fun supervisors(branch: String): Result<List<ShiftSupervisor>> = runCatching {
@@ -653,89 +710,135 @@ class SupabaseInventoryRepository(
         }
     }
 
-    // Load complete vouchers independently of the recent movement feed's row limit.
-    private suspend fun finalizedShifts(
-        branch: String, fromDate: String? = null, toDate: String? = null,
-    ): List<FinalizedShift> {
+    override suspend fun shiftLists(branch: String, beforeDate: String?, limit: Int): Result<List<ShiftList>> = runCatching {
+        // Both sources have at most one row per date/slot. Take the newest keys after merging.
+        val legacy = readPages(limit) { first, last ->
+            client.from("v_shift_consolidated_lists").select {
+                filter {
+                    eq("branch_id", branch)
+                    if (beforeDate != null) lt("shift_date", beforeDate)
+                }
+                order("shift_date", Order.DESCENDING)
+                order("shift_slot", Order.DESCENDING)
+                range(first, last)
+            }.decodeList<ShiftList>()
+        }.associateBy { it.date to it.slot }
         val columns = Columns.list(
             "id,shift_date,shift_type,finalized_at,supervisor:profiles!finalized_by(full_name)," +
-                "lines:shift_voucher_items(item_id,qty_base,items(name,base_unit))"
+                "lines:shift_voucher_items(count)"
         )
-        val shifts = mutableListOf<FinalizedShift>()
-        val pageSize = 100L
-        while (true) {
-            val offset = shifts.size.toLong()
-            val page = client.from(TABLE_SHIFT_VOUCHERS).select(columns) {
+        val vouchers = readPages(limit) { first, last ->
+            client.from(TABLE_SHIFT_VOUCHERS).select(columns) {
                 filter {
                     eq("branch_id", branch)
                     eq("status", "FINALIZED")
-                    if (fromDate != null) gte("shift_date", fromDate)
-                    if (toDate != null) lte("shift_date", toDate)
+                    if (beforeDate != null) lt("shift_date", beforeDate)
                 }
                 order("shift_date", Order.DESCENDING)
                 order("shift_type", Order.DESCENDING)
-                range(offset, offset + pageSize - 1)
+                range(first, last)
             }.decodeList<FinalizedShiftRow>()
-            page.mapTo(shifts) { row ->
-                FinalizedShift(
-                    row.id, row.date, row.slot, row.finalizedAt, row.supervisor?.fullName.orEmpty(),
-                    row.lines.map { ShiftItem(it.id, it.items.name, it.items.unit, it.quantity) },
-                )
-            }
-            if (page.size < pageSize) return shifts
+        }.associateBy { it.date to it.slot }
+        val keys = (legacy.keys + vouchers.keys)
+            .sortedWith(compareByDescending<Pair<String, ShiftSlot>> { it.first }.thenByDescending { it.second })
+            .take(limit)
+        val mixed = keys.filter { it in legacy }.mapNotNull { vouchers[it] }
+        val counts = mixedItemCounts(branch, mixed)
+        keys.map { key ->
+            val previous = legacy[key]
+            val row = vouchers[key] ?: return@map checkNotNull(previous)
+            finalizedShiftCard(
+                branch, row.id, row.date, row.slot, row.finalizedAt, row.supervisor?.fullName.orEmpty(),
+                previous, counts[row.id] ?: row.lines.single().count,
+            )
         }
     }
 
-    override suspend fun shiftLists(branch: String): Result<List<ShiftList>> = runCatching {
-        val legacy = client.from("v_shift_consolidated_lists").select {
-            filter { eq("branch_id", branch) }
-            order("last_updated_at", Order.DESCENDING)
-        }.decodeList<ShiftList>()
-        mergeShiftLists(branch, legacy, finalizedShifts(branch)) { shiftItems(it).getOrThrow() }
-    }
+    // Only overlapping legacy/voucher shifts need IDs to count shared items once.
+    private suspend fun mixedItemCounts(branch: String, mixed: List<FinalizedShiftRow>): Map<String, Int> =
+        mixed.chunked(80).flatMap { batch ->
+            val voucherKeys = readPages { first, last ->
+                client.from(TABLE_SHIFT_VOUCHER_ITEMS).select(Columns.list("voucher_id,item_id")) {
+                    filter { isIn("voucher_id", batch.map { it.id }) }
+                    order("voucher_id", Order.ASCENDING)
+                    order("item_id", Order.ASCENDING)
+                    range(first, last)
+                }.decodeList<VoucherItemKey>()
+            }.groupBy({ it.voucher }, { it.item })
+            val legacyKeys = readPages { first, last ->
+                client.from("v_shift_consolidated_items").select(Columns.list("shift_date,shift_slot,item_id")) {
+                    filter {
+                        eq("branch_id", branch)
+                        isIn("shift_date", batch.map { it.date }.distinct())
+                    }
+                    order("shift_date", Order.ASCENDING)
+                    order("shift_slot", Order.ASCENDING)
+                    order("item_id", Order.ASCENDING)
+                    range(first, last)
+                }.decodeList<LegacyItemKey>()
+            }.groupBy({ it.date to it.slot }, { it.item })
+            batch.map { row ->
+                row.id to voucherKeys[row.id].orEmpty().union(legacyKeys[row.date to row.slot].orEmpty()).size
+            }
+        }.toMap()
 
     override suspend fun shiftItems(list: ShiftList): Result<List<ShiftItem>> = runCatching {
         list.consolidatedItems?.let { return@runCatching it }
-        client.from("v_shift_consolidated_items").select {
-            filter {
-                eq("branch_id", list.branchId)
-                eq("shift_date", list.date)
-                eq("shift_slot", list.slot.name)
-            }
-            order("name", Order.ASCENDING)
-        }.decodeList()
+        val legacy = if (list.voucherId == null || list.submissions > 1)
+            legacyItems(list.branchId, list.date, list.date, list.slot) else emptyList()
+        val id = list.voucherId ?: return@runCatching legacy.sortedBy { it.name }
+        (legacy + voucherItems(list.branchId, list.date, list.date, id)).shiftTotals()
     }
 
     override suspend fun shiftItemsInRange(
-        branch: String,
-        fromDateIso: String,
-        toDateIso: String,
+        branch: String, fromDateIso: String, toDateIso: String,
     ): Result<List<ShiftItem>> = runCatching {
-        val pageSize = 500L
-        val rows = mutableListOf<ShiftItem>()
-        var offset = 0L
-        while (true) {
-            val page = client.from("v_shift_consolidated_items").select {
-                filter {
-                    eq("branch_id", branch)
-                    gte("shift_date", fromDateIso)
-                    lte("shift_date", toDateIso)
-                }
-                order("shift_date", Order.ASCENDING)
-                order("shift_slot", Order.ASCENDING)
-                order("item_id", Order.ASCENDING)
-                range(offset, offset + pageSize - 1)
-            }.decodeList<ShiftItem>()
-            rows += page
-            if (page.size < pageSize) break
-            offset += pageSize
-        }
-        rows += finalizedShifts(branch, fromDateIso, toDateIso).flatMap { it.items }
-        rows.shiftTotals()
+        (legacyItems(branch, fromDateIso, toDateIso) + voucherItems(branch, fromDateIso, toDateIso)).shiftTotals()
+    }
+
+    private suspend fun legacyItems(
+        branch: String, from: String, to: String, slot: ShiftSlot? = null,
+    ): List<ShiftItem> = readPages { first, last ->
+        client.from("v_shift_consolidated_items").select(Columns.list("item_id,name,base_unit,quantity")) {
+            filter {
+                eq("branch_id", branch)
+                gte("shift_date", from)
+                lte("shift_date", to)
+                if (slot != null) eq("shift_slot", slot.name)
+            }
+            order("shift_date", Order.ASCENDING)
+            order("shift_slot", Order.ASCENDING)
+            order("item_id", Order.ASCENDING)
+            range(first, last)
+        }.decodeList<ShiftItem>()
+    }
+
+    private suspend fun voucherItems(
+        branch: String, from: String, to: String, voucherId: String? = null,
+    ): List<ShiftItem> = readPages { first, last ->
+        val columns = Columns.list("item_id,qty_base,items(name,base_unit),shift_vouchers!inner()")
+        client.from(TABLE_SHIFT_VOUCHER_ITEMS).select(columns) {
+            filter {
+                eq("shift_vouchers.branch_id", branch)
+                eq("shift_vouchers.status", "FINALIZED")
+                gte("shift_vouchers.shift_date", from)
+                lte("shift_vouchers.shift_date", to)
+                if (voucherId != null) eq("voucher_id", voucherId)
+            }
+            order("voucher_id", Order.ASCENDING)
+            order("item_id", Order.ASCENDING)
+            range(first, last)
+        }.decodeList<FinalizedShiftRow.Line>().map { ShiftItem(it.id, it.items.name, it.items.unit, it.quantity) }
     }
 
     private inline fun <T> voucherResult(operation: String, block: () -> T): Result<T> =
-        runCatching(block).onFailure { println("Voucher $operation failed: ${it.voucherDiagnostic()}") }
+        runCatching(block).onFailure {
+            when (it.remoteFailure()) {
+                RemoteFailure.PERMISSION, RemoteFailure.UNAUTHORIZED -> validated = null
+                else -> Unit
+            }
+            println("Voucher $operation failed: ${it.voucherDiagnostic()}")
+        }
 
     override suspend fun getOrCreateOpenShiftVoucher(
         branchId: String,
@@ -743,7 +846,7 @@ class SupabaseInventoryRepository(
         shiftType: ShiftSlot,
         note: String?,
     ): Result<ShiftVoucher> = voucherResult("load") {
-        val session = currentSession().getOrThrow() ?: error("Authentication required")
+        val session = sessionContext() ?: error("Authentication required")
         require(session.activeBranchId == branchId) { "شعبه فعال تغییر کرده است." }
         require(shiftDateIso.isNotBlank()) { "تاریخ شیفت الزامی است." }
 
@@ -785,7 +888,7 @@ class SupabaseInventoryRepository(
         qtyBase: Double,
         note: String?,
     ): Result<ShiftVoucherItem> = voucherResult("upsert") {
-        val session = currentSession().getOrThrow() ?: error("Authentication required")
+        val session = sessionContext() ?: error("Authentication required")
         require(qtyBase.isFinite() && qtyBase > 0.0) { "مقدار کالا باید عددی و بیشتر از صفر باشد." }
 
         val payload = ShiftVoucherItemUpsert(
@@ -842,7 +945,8 @@ class SupabaseInventoryRepository(
         val branchId = requireBranchId()
         // batch_id references one shift voucher. Its work date can precede the ledger timestamp.
         val rows = client.from(TABLE_STOCK_MOVEMENTS).select(
-            Columns.list("*,shift_vouchers(shift_date,shift_type)"),
+            Columns.list("id,item_id,dispatch_id,batch_id,delta_base,movement_type,reported_by,note," +
+                "created_at,branch_id,shift_vouchers(shift_date,shift_type)"),
         ) {
             filter { eq("branch_id", branchId) }
             order("created_at", Order.DESCENDING)
@@ -851,13 +955,7 @@ class SupabaseInventoryRepository(
         if (rows.isEmpty()) return@runCatching emptyList()
 
         val itemIds = rows.map { it.itemId }.distinct()
-        val itemNames = if (itemIds.isEmpty()) {
-            emptyMap()
-        } else {
-            client.from(TABLE_ITEMS).select {
-                filter { isIn("id", itemIds) }
-            }.decodeList<ItemNameRow>().associate { it.id to it.name }
-        }
+        val itemNames = itemNames(itemIds)
 
         val reporterIds = rows.filter { it.movementType == MovementType.DISPATCH && it.batchId != null }
             .map { it.reportedBy }.distinct()
@@ -870,11 +968,19 @@ class SupabaseInventoryRepository(
         }
     }
 
+    private suspend fun itemNames(ids: List<String>): Map<String, String> =
+        ids.chunked(80).flatMap { batch ->
+            client.from(TABLE_ITEMS).select(Columns.list("id,name")) {
+                filter { isIn("id", batch) }
+            }.decodeList<ItemNameRow>()
+        }.associate { it.id to it.name }
+
     private suspend fun profileNames(ids: List<String>): Map<String, String> {
-        if (ids.isEmpty()) return emptyMap()
-        return client.from(TABLE_PROFILES).select(Columns.list("id,full_name")) {
-            filter { isIn("id", ids) }
-        }.decodeList<ProfileNameRow>().associate { it.id to it.fullName }
+        return ids.chunked(80).flatMap { batch ->
+            client.from(TABLE_PROFILES).select(Columns.list("id,full_name")) {
+                filter { isIn("id", batch) }
+            }.decodeList<ProfileNameRow>()
+        }.associate { it.id to it.fullName }
     }
 
     private suspend fun findShiftVoucher(
@@ -1012,8 +1118,11 @@ private data class FinalizedShiftRow(
     @SerialName("shift_type") val slot: ShiftSlot,
     @SerialName("finalized_at") val finalizedAt: String,
     val supervisor: Supervisor?,
-    val lines: List<Line>,
+    val lines: List<Count>,
 ) {
+    @Serializable
+    data class Count(val count: Int)
+
     @Serializable
     data class Supervisor(@SerialName("full_name") val fullName: String)
 
@@ -1023,6 +1132,16 @@ private data class FinalizedShiftRow(
     @Serializable
     data class Item(val name: String, @SerialName("base_unit") val unit: String)
 }
+
+@Serializable
+private data class VoucherItemKey(@SerialName("voucher_id") val voucher: String, @SerialName("item_id") val item: String)
+
+@Serializable
+private data class LegacyItemKey(
+    @SerialName("shift_date") val date: String,
+    @SerialName("shift_slot") val slot: ShiftSlot,
+    @SerialName("item_id") val item: String,
+)
 
 @Serializable
 private data class ShiftVoucherInsert(

@@ -52,6 +52,7 @@ import org.example.project.ui.components.RasadClickableCard
 import org.example.project.ui.components.RasadSegmentedSelector
 import org.example.project.ui.components.rasadFieldColors
 import org.example.project.ui.state.PilotViewModel
+import org.example.project.ui.state.HistoryFeedState
 import org.example.project.ui.state.ShiftVoucherUiState
 import org.example.project.ui.state.SupervisorDraftState
 
@@ -1184,12 +1185,14 @@ private fun jalaliToGregorian(jy: Int, jm: Int, jd: Int): Triple<Int, Int, Int> 
 }
 
 @Composable
-internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, refreshing: Boolean) {
-    var lists by remember(branch) { mutableStateOf(emptyList<ShiftList>()) }
-    var movements by remember(branch) { mutableStateOf(emptyList<StockMovementRecord>()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf(false) }
-    var retry by remember { mutableIntStateOf(0) }
+internal fun ConsolidatedFeed(
+    repository: InventoryRepository, branch: String, state: HistoryFeedState?,
+    onOpen: () -> Unit, onRetry: () -> Unit, onMore: () -> Unit,
+) {
+    LaunchedEffect(branch) { onOpen() }
+    val feed = state ?: HistoryFeedState(loadingShifts = true, loadingMovements = true)
+    val lists = feed.lists
+    val movements = feed.movements
     val historyEntries = remember(movements, lists) { groupMovementsForHistory(movements, lists) }
     val hasVouchers = lists.isNotEmpty() || historyEntries.any { it is HistoryFeedEntry.ConsolidatedVoucher }
     var selectedPeriod by rememberSaveable(branch) { mutableStateOf(SummaryPeriod.SEVEN_DAYS) }
@@ -1235,16 +1238,6 @@ internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, r
             clipboard.setText(AnnotatedString(csv))
             feedback = "دانلود مستقیم در این دستگاه ممکن نشد؛ گزارش CSV در حافظه کپی شد." to false
         }
-    }
-
-    LaunchedEffect(branch, refreshing, retry) {
-        loading = true
-        val result = repository.shiftLists(branch)
-        result.onSuccess { lists = it }
-        val history = repository.getMovementHistory(limit = 100)
-        history.onSuccess { movements = it }
-        error = result.isFailure || history.isFailure
-        loading = false
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -1299,45 +1292,13 @@ internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, r
                     },
                 )
             }
-            if (loading && !hasVouchers) {
+            if (feed.shiftsFailed) item(key = "shift-error") {
+                FeedError("دریافت فهرست شیفت‌ها ناموفق بود.", onRetry)
+            } else if (feed.loadingShifts && lists.isEmpty()) {
                 items(3) { RasadCard(Modifier.fillMaxWidth()) { ShiftSkeleton() } }
-            } else if (error || !hasVouchers) {
-                item(key = "feed-empty-or-error") {
-                    RasadCard(Modifier.fillMaxWidth()) {
-                        if (error) {
-                            val status = AppThemeTokens.statusColors
-                            val surfaces = AppThemeTokens.surfaceColors
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    "دریافت فهرست ناموفق بود.",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = status.criticalContent,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                OutlinedButton(
-                                    onClick = { retry++ },
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, surfaces.outline),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = surfaces.cardPure,
-                                        contentColor = status.criticalContent,
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.heightIn(min = 44.dp),
-                                ) { Text("تلاش دوباره", style = MaterialTheme.typography.labelSmall) }
-                            }
-                        } else {
-                            Text(
-                                "هنوز حواله‌ای ثبت نشده است.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+            } else if (!hasVouchers && !feed.loadingMovements && !feed.movementsFailed) {
+                item(key = "feed-empty") {
+                    RasadCard(Modifier.fillMaxWidth()) { Text("هنوز حواله‌ای ثبت نشده است.") }
                 }
             }
             items(timeline, key = { it.key }) { entry ->
@@ -1351,6 +1312,13 @@ internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, r
                     is ShiftFeedEntry.MissingGap -> MissingShiftGapBanner(entry)
                 }
             }
+            if (feed.hasMore || (feed.loadingShifts && lists.isNotEmpty())) item(key = "older-shifts") {
+                if (feed.loadingShifts) ShiftSkeleton()
+                else OutlinedButton(onClick = onMore) { Text("نمایش شیفت‌های قدیمی‌تر") }
+            }
+            if (feed.movementsFailed) item(key = "movement-error") {
+                FeedError("دریافت گردش انبار ناموفق بود.", onRetry)
+            } else if (feed.loadingMovements) item(key = "movement-loading") { ShiftSkeleton() }
             if (historyEntries.isNotEmpty()) {
                 item(key = "movement-history-header") {
                     Text(
@@ -1367,6 +1335,16 @@ internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, r
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FeedError(message: String, onRetry: () -> Unit) {
+    RasadCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(message, Modifier.weight(1f), color = AppThemeTokens.statusColors.criticalContent)
+            OutlinedButton(onClick = onRetry) { Text("تلاش دوباره") }
         }
     }
 }

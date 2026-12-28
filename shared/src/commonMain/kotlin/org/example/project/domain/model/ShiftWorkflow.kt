@@ -53,7 +53,8 @@ data class ShiftList(
     @SerialName("last_updated_at") val lastUpdated: String,
     @SerialName("submission_count") val submissions: Int,
     @SerialName("total_distinct_items") val itemCount: Int,
-    @SerialName("total_quantity") val totalQuantity: Double,
+    // Voucher summaries omit quantities until details are requested.
+    @SerialName("total_quantity") val totalQuantity: Double?,
     @SerialName("has_delayed_entry") val hasDelayedEntry: Boolean = false,
     @Transient val voucherId: String? = null,
     @Transient val consolidatedItems: List<ShiftItem>? = null,

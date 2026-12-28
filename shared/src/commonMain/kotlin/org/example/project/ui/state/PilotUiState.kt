@@ -13,6 +13,8 @@ import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.ShiftVoucher
 import org.example.project.domain.model.ShiftSlot
+import org.example.project.domain.model.ShiftList
+import org.example.project.domain.model.StockMovementRecord
 import org.example.project.domain.model.ShiftVoucherItem
 import org.example.project.domain.model.ShiftVoucherStatus
 import org.example.project.domain.model.StockStatus
@@ -213,6 +215,17 @@ data class ShiftVoucherUiState(
             request != null && request.matchesContext(context) && request.matches(voucher)
 }
 
+data class HistoryFeedState(
+    val generation: Long = 0,
+    val lists: List<ShiftList> = emptyList(),
+    val movements: List<StockMovementRecord> = emptyList(),
+    val loadingShifts: Boolean = false,
+    val loadingMovements: Boolean = false,
+    val shiftsFailed: Boolean = false,
+    val movementsFailed: Boolean = false,
+    val hasMore: Boolean = false,
+)
+
 data class PilotUiState(
     val auth: AuthState = AuthState.LoggedOut,
     val isDemoMode: Boolean = false,
@@ -229,5 +242,5 @@ data class PilotUiState(
     val openInDispatchMode: Boolean = false,
     internal val catalogGeneration: Long = 0,
     internal val summaryGeneration: Long = 0,
-    internal val adminCatalogGeneration: Long = 0,
+    val historyByBranch: Map<String, HistoryFeedState> = emptyMap(),
 )

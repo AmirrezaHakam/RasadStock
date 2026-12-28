@@ -5,6 +5,10 @@ import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.minimalSettings
 import io.github.jan.supabase.auth.user.UserSession as AuthSession
+import io.github.jan.supabase.auth.user.UserInfo
+import io.github.jan.supabase.postgrest.Postgrest
+import io.ktor.http.Url
+import io.ktor.http.headersOf
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import io.ktor.client.HttpClient
@@ -39,6 +43,7 @@ import org.example.project.data.voucherDiagnostic
 import org.example.project.domain.model.ActiveShiftContext
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ShiftSlot
+import org.example.project.domain.model.ShiftList
 import org.example.project.domain.model.ShiftSupervisor
 import org.example.project.domain.model.ShiftVoucher
 import org.example.project.domain.model.ShiftVoucherItem
@@ -558,6 +563,253 @@ class PilotViewModelTest {
     }
 
     @Test
+    fun managerRefreshDerivesActiveItemsFromOneCompleteCatalog() = runTest {
+        val seed = FakeInventoryRepository.defaultCatalog().mapIndexed { i, item -> item.copy(isActive = i != 0) }
+        val backing = FakeInventoryRepository(seed, FakeInventoryRepository.DEFAULT_MANAGER)
+        var complete = 0
+        var active = 0
+        val repo = object : InventoryRepository by backing {
+            override suspend fun getAdminCatalog(): Result<List<CatalogItem>> {
+                complete++
+                return backing.getAdminCatalog()
+            }
+            override suspend fun getCatalogWithPresets(): Result<List<CatalogItem>> {
+                active++
+                return backing.getCatalogWithPresets()
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        assertEquals(1, complete)
+        vm.refreshAll()
+        advanceUntilIdle()
+        assertEquals(2, complete)
+        assertEquals(0, active)
+        assertEquals(backing.getAdminCatalog().getOrThrow(), vm.uiState.value.admin.items)
+        assertEquals(backing.getCatalogWithPresets().getOrThrow(), vm.uiState.value.catalog)
+        assertTrue(vm.uiState.value.catalog.size < vm.uiState.value.admin.items.size)
+    }
+
+    @Test
+    fun historyRefreshRunsOnceAndPublishesIndependentResultsAcrossTabReentry() = runTest {
+        val backing = FakeInventoryRepository.createDemo(UserRole.MANAGER)
+        val gate = CompletableDeferred<Unit>()
+        var shifts = 0
+        var movements = 0
+        val repo = object : InventoryRepository by backing {
+            override suspend fun shiftLists(branch: String, beforeDate: String?, limit: Int): Result<List<ShiftList>> {
+                shifts++
+                gate.await()
+                return backing.shiftLists(branch, beforeDate, limit)
+            }
+            override suspend fun getMovementHistory(limit: Int): Result<List<StockMovementRecord>> {
+                movements++
+                return if (movements == 2) Result.failure(Exception("offline")) else backing.getMovementHistory(limit)
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        val branch = FakeInventoryRepository.DEFAULT_BRANCH_ID
+        fun feed() = vm.uiState.value.historyByBranch.getValue(branch)
+        advanceUntilIdle()
+        assertEquals(0, shifts)
+        vm.loadHistory(branch)
+        advanceUntilIdle()
+        val cached = feed().movements
+        assertTrue(cached.isNotEmpty())
+        assertTrue(feed().loadingShifts)
+        assertFalse(feed().loadingMovements)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        vm.loadHistory(branch)
+        advanceUntilIdle()
+        assertEquals(1, shifts)
+        assertEquals(1, movements)
+        vm.refreshAll()
+        vm.loadHistory(branch)
+        advanceUntilIdle()
+        assertEquals(2, shifts)
+        assertEquals(2, movements)
+        assertEquals(2L, feed().generation)
+        assertTrue(feed().movementsFailed)
+        assertFalse(feed().shiftsFailed)
+        assertEquals(cached, feed().movements)
+    }
+
+    @Test
+    fun historyPagesKeepBothSlotsOfBoundaryDayAndDoNotRepeatMovementReads() = runTest {
+        val branch = FakeInventoryRepository.DEFAULT_BRANCH_ID
+        val backing = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val rows = (31 downTo 1).map { day ->
+            ShiftList(branch, "2025-01-${day.toString().padStart(2, '0')}", ShiftSlot.NIGHT, "مدیر",
+                "2025-02-01T10:00:00Z", 1, 1, 2.0)
+        }.toMutableList()
+        rows.add(30, rows[29].copy(slot = ShiftSlot.MORNING))
+        val cursors = mutableListOf<String?>()
+        var movementReads = 0
+        val repo = object : InventoryRepository by backing {
+            override suspend fun shiftLists(branch: String, beforeDate: String?, limit: Int): Result<List<ShiftList>> {
+                cursors += beforeDate
+                return Result.success(rows.filter { beforeDate == null || it.date < beforeDate }.take(limit))
+            }
+            override suspend fun getMovementHistory(limit: Int): Result<List<StockMovementRecord>> {
+                movementReads++
+                return Result.success(emptyList())
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        vm.loadHistory(branch)
+        advanceUntilIdle()
+        val first = vm.uiState.value.historyByBranch.getValue(branch)
+        assertTrue(first.hasMore)
+        assertEquals(29, first.lists.size)
+        vm.loadHistory(branch, more = true)
+        vm.loadHistory(branch, more = true)
+        advanceUntilIdle()
+        val all = vm.uiState.value.historyByBranch.getValue(branch)
+        assertEquals(listOf(null, "2025-01-03"), cursors)
+        assertEquals(rows, all.lists)
+        assertFalse(all.hasMore)
+        assertEquals(1, movementReads)
+    }
+
+    private suspend fun withRemote(
+        respondTo: (Url) -> String,
+        test: suspend (SupabaseInventoryRepository) -> Unit,
+    ) {
+        val engine = MockEngine { request ->
+            respond(respondTo(request.url), headers = headersOf("Content-Type", "application/json"))
+        }
+        val client = createSupabaseClient("https://example.invalid", "test-key") {
+            httpEngine = engine
+            install(Auth) { minimalSettings() }
+            install(Postgrest)
+        }
+        try {
+            client.auth.importSession(AuthSession(
+                "access", "refresh", expiresIn = 3600, tokenType = "bearer",
+                user = UserInfo(aud = "authenticated", id = "u"),
+            ))
+            test(SupabaseInventoryRepository(client))
+        } finally {
+            client.close()
+            engine.close()
+        }
+    }
+
+    @Test
+    fun remoteFeedCountsMixedItemsAndDefersQuantitiesUntilExpansionOrExport() = runTest {
+        var details = 0
+        val requests = mutableListOf<Url>()
+        withRemote({ url ->
+            requests += url
+            val select = url.parameters["select"].orEmpty()
+            when (url.encodedPath.substringAfterLast('/')) {
+                "v_shift_consolidated_lists" -> """[{"branch_id":"a","shift_date":"2025-01-01","shift_slot":"MORNING",
+                    "supervisor_name":"قدیمی","last_updated_at":"2025-01-01T10:00:00Z","submission_count":1,
+                    "total_distinct_items":1,"total_quantity":2}]"""
+                "shift_vouchers" -> """[{"id":"v","shift_date":"2025-01-01","shift_type":"MORNING",
+                    "finalized_at":"2025-01-02T10:00:00Z","supervisor":{"full_name":"جدید"},"lines":[{"count":2}]}]"""
+                "v_shift_consolidated_items" -> if ("quantity" in select) {
+                    details++
+                    """[{"item_id":"i","name":"شیر","base_unit":"لیتر","quantity":2}]"""
+                } else """[{"shift_date":"2025-01-01","shift_slot":"MORNING","item_id":"i"}]"""
+                "shift_voucher_items" -> if ("qty_base" in select) {
+                    details++
+                    """[{"item_id":"i","qty_base":3,"items":{"name":"شیر","base_unit":"لیتر"}},
+                        {"item_id":"j","qty_base":4,"items":{"name":"آب","base_unit":"لیتر"}}]"""
+                } else """[{"voucher_id":"v","item_id":"i"},{"voucher_id":"v","item_id":"j"}]"""
+                else -> error("Unexpected request")
+            }
+        }) { repo ->
+            val card = repo.shiftLists("a", limit = 31).getOrThrow().single()
+            assertEquals(0, details)
+            val header = requests.single { it.encodedPath.endsWith("/shift_vouchers") }
+            assertEquals("31", header.parameters["limit"])
+            assertTrue("shift_voucher_items(count)" in header.parameters["select"].orEmpty())
+            assertFalse("qty_base" in header.parameters["select"].orEmpty())
+            assertEquals(2, card.itemCount)
+            assertEquals(2, card.submissions)
+            assertEquals("جدید", card.supervisorName)
+            assertTrue(card.hasDelayedEntry)
+            assertNull(card.consolidatedItems)
+            val items = repo.shiftItems(card).getOrThrow()
+            assertEquals(5.0, items.single { it.itemId == "i" }.quantity)
+            assertEquals(4.0, items.single { it.itemId == "j" }.quantity)
+            assertEquals(items, repo.shiftItemsInRange("a", card.date, card.date).getOrThrow())
+            assertEquals(4, details)
+        }
+    }
+
+    @Test
+    fun catalogAndReorderPaginationBoundPresetFiltersAndProjectHistoryColumns() = runTest {
+        val calls = mutableListOf<Url>()
+        withRemote({ url ->
+            calls += url
+            val table = url.encodedPath.substringAfterLast('/')
+            val offset = url.parameters["offset"]?.toInt() ?: 0
+            val ids = offset until minOf(offset + 500, 501)
+            when (table) {
+                "profiles" -> """[{"id":"u","full_name":"مدیر","role":"manager","branch_id":"a"}]"""
+                "branches" -> """[{"id":"a","code":"a","name_fa":"الف"}]"""
+                "branch_memberships", "item_unit_presets" -> "[]"
+                "items" -> if (url.parameters["select"] == "id,name") """[{"id":"i0","name":"شیر"}]"""
+                    else ids.joinToString(",", "[", "]") { """{"id":"i$it","name":"شیر","category":"c","base_unit":"u"}""" }
+                "v_reorder_summary" -> ids.joinToString(",", "[", "]") {
+                    """{"item_id":"i$it","name":"شیر","category":"c","base_unit":"u","safety_stock_base":1,
+                        "avg_daily_burn":0,"suggested_biweekly_order":0,"stock_status":"HEALTHY"}"""
+                }
+                "stock_movements" -> """[{"id":"m","item_id":"i0","delta_base":2,"movement_type":"RESTOCK","reported_by":"u"}]"""
+                else -> error("Unexpected request")
+            }
+        }) { repo ->
+            assertEquals(501, repo.getAdminCatalog().getOrThrow().distinctBy { it.id }.size)
+            assertEquals(501, repo.getReorderSummary().getOrThrow().distinctBy { it.itemId }.size)
+            val batches = calls.filter { it.encodedPath.endsWith("/item_unit_presets") }
+            assertEquals(7, batches.size)
+            assertTrue(batches.all { checkNotNull(it.parameters["item_id"]).split(',').size <= 80 })
+            assertEquals("شیر", repo.getMovementHistory().getOrThrow().single().itemName)
+            val projection = calls.single { it.encodedPath.endsWith("/stock_movements") }.parameters["select"]
+            assertFalse("*" in assertNotNull(projection))
+            assertEquals("id,name", calls.last().parameters["select"])
+        }
+    }
+
+    @Test
+    fun rapidVoucherUpsertsReuseValidatedContextUntilSwitchRoleChangeOrLogout() = runTest {
+        val calls = mutableListOf<String>()
+        var role = "manager"
+        withRemote({ url ->
+            val table = url.encodedPath.substringAfterLast('/')
+            calls += table
+            when (table) {
+                "profiles" -> """[{"id":"u","full_name":"مدیر","role":"$role","branch_id":"a"}]"""
+                "branches" -> """[{"id":"a","code":"a","name_fa":"الف"},{"id":"b","code":"b","name_fa":"ب"}]"""
+                "branch_memberships" -> "[]"
+                "shift_voucher_items" -> """[{"id":"line","voucher_id":"v","item_id":"i","qty_base":1}]"""
+                "logout" -> "{}"
+                else -> error("Unexpected request $table")
+            }
+        }) { repo ->
+            assertEquals("a", repo.currentSession().getOrThrow()?.activeBranchId)
+            repeat(5) { repo.upsertVoucherItem("v", "i", it + 1.0).getOrThrow() }
+            assertEquals(5, calls.count { it == "shift_voucher_items" })
+            assertEquals(1, calls.count { it == "profiles" })
+            assertEquals("b", repo.setActiveBranch("b").getOrThrow().activeBranchId)
+            repo.upsertVoucherItem("v", "i", 6.0).getOrThrow()
+            for (table in listOf("profiles", "branches", "branch_memberships")) {
+                assertEquals(2, calls.count { it == table })
+            }
+            role = "staff"
+            assertFalse(assertNotNull(repo.currentSession().getOrThrow()).isAdmin)
+            assertTrue(repo.setActiveBranch("b").isFailure)
+            repo.signOut().getOrThrow()
+            assertTrue(repo.upsertVoucherItem("v", "i", 7.0).isFailure)
+            assertEquals(6, calls.count { it == "shift_voucher_items" })
+        }
+    }
+
+    @Test
     fun offlineManagerRefreshRetainsRowsUntilRetrySucceeds() = runTest {
         val backing = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
         var offline = false
@@ -613,6 +865,7 @@ class PilotViewModelTest {
         advanceUntilIdle()
         assertTrue(vm.uiState.value.catalog.isNotEmpty())
         repo.delayed = true
+        vm.loadCatalog() // Overlap an independent catalog request with the combined manager refresh.
         vm.refreshAll()
         advanceUntilIdle()
         assertEquals(3, repo.waiting)
@@ -636,6 +889,7 @@ class PilotViewModelTest {
         advanceUntilIdle()
         repo.delayed = true
         repo.failDelayed = true
+        vm.loadCatalog()
         vm.refreshAll()
         advanceUntilIdle()
         assertEquals(3, repo.waiting)
@@ -658,12 +912,16 @@ class PilotViewModelTest {
         repo.failDelayed = true
         val vm = PilotViewModel(repo, this)
         advanceUntilIdle()
+        vm.loadCatalog()
+        advanceUntilIdle()
         assertEquals(3, repo.waiting)
         val oldAuth = assertIs<AuthState.Authenticated>(vm.uiState.value.auth)
         vm.signOut()
         advanceUntilIdle()
         repo.delayed = false
         vm.signIn("manager@demo.local", "pass", LoginRoleMode.MANAGER)
+        advanceUntilIdle()
+        vm.loadCatalog() // Match the old session's catalog generation as well as its identity values.
         advanceUntilIdle()
         val fresh = vm.uiState.value
         assertEquals(oldAuth, fresh.auth)
@@ -755,6 +1013,7 @@ class PilotViewModelTest {
         advanceUntilIdle()
         assertNotNull(repo.cachedUserId())
         inventory.delayed = true
+        vm.loadCatalog()
         vm.refreshAll()
         advanceUntilIdle()
         assertEquals(3, inventory.waiting)
@@ -776,9 +1035,9 @@ class PilotViewModelTest {
         val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
         var failing = true
         val connection = object : InventoryRepository by repo {
-            override suspend fun getCatalogWithPresets(): Result<List<CatalogItem>> =
+            override suspend fun getAdminCatalog(): Result<List<CatalogItem>> =
                 if (failing) Result.failure(Exception("java.net.UnknownHostException: offline"))
-                else repo.getCatalogWithPresets()
+                else repo.getAdminCatalog()
 
             override suspend fun getReorderSummary(): Result<List<ReorderSummaryItem>> =
                 if (failing) Result.failure(Exception("HTTP 503 upstream connect error"))

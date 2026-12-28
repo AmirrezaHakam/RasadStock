@@ -153,7 +153,14 @@ fun App(
                             isLoading = state.manager.isLoading,
                             isAdjusting = state.manager.isAdjusting,
                             shiftFeed = { session.activeBranchId?.let { branch ->
-                                key(branch) { ConsolidatedFeed(activeRepository, branch, state.manager.isLoading) }
+                                key(branch) {
+                                    ConsolidatedFeed(
+                                        activeRepository, branch, state.historyByBranch[branch],
+                                        onOpen = { viewModel.loadHistory(branch) },
+                                        onRetry = { viewModel.loadHistory(branch, refresh = true) },
+                                        onMore = { viewModel.loadHistory(branch, more = true) },
+                                    )
+                                }
                             } },
                             supervisorDirectory = { session.activeBranchId?.let { branch ->
                                 key(branch) { SupervisorDirectory(activeRepository, branch) }
