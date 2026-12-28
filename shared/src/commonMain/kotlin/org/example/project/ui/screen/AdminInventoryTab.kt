@@ -90,7 +90,6 @@ internal fun AdminInventoryTab(
     isAdjusting: Boolean,
     isCompact: Boolean,
     horizontal: Dp,
-    supervisorDirectory: @Composable () -> Unit,
 ) {
     var pickerMessage by remember { mutableStateOf<String?>(null) }
     val visibleItems = remember(admin.items, searchQuery) { filterAdminItems(admin.items, searchQuery) }
@@ -102,7 +101,6 @@ internal fun AdminInventoryTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        item { supervisorDirectory() }
         bulkStockSection(admin.bulkStock, isAdjusting, bulkStockActions)
         item {
             val colors = MaterialTheme.colorScheme

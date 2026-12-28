@@ -25,9 +25,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -321,7 +323,6 @@ fun ManagerDashboardScreen(
                     else -> AdminInventoryTab(
                         searchQuery = adminSearchQuery,
                         onSearchChange = { adminSearchQuery = it },
-                        supervisorDirectory = supervisorDirectory,
                         admin = admin,
                         actions = adminActions,
                         bulkStockActions = bulkStockActions,
@@ -338,6 +339,7 @@ fun ManagerDashboardScreen(
         ManagerAccountSheet(
             managerName = managerDisplayName,
             branchName = activeBranchName,
+            supervisorDirectory = supervisorDirectory,
             isDarkTheme = isDarkTheme,
             isRefreshing = isLoading,
             onDismiss = { showAccountSheet = false },
@@ -385,6 +387,7 @@ fun ManagerDashboardScreen(
 private fun ManagerAccountSheet(
     managerName: String,
     branchName: String,
+    supervisorDirectory: @Composable () -> Unit,
     isDarkTheme: Boolean,
     isRefreshing: Boolean,
     onDismiss: () -> Unit,
@@ -407,6 +410,7 @@ private fun ManagerAccountSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -454,6 +458,8 @@ private fun ManagerAccountSheet(
             }
 
             HorizontalDivider(color = surfaces.outline)
+
+            supervisorDirectory()
 
             // Theme toggle row
             Surface(
