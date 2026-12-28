@@ -1,5 +1,6 @@
 package org.example.project.ui.state
 
+import org.example.project.domain.model.ActiveShiftContext
 import org.example.project.domain.model.MovementType
 import org.example.project.domain.util.BulkStockPreview
 import org.example.project.domain.util.StockAdjustment
@@ -10,6 +11,7 @@ import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.ShiftVoucher
 import org.example.project.domain.model.ShiftSlot
 import org.example.project.domain.model.ShiftVoucherItem
+import org.example.project.domain.model.ShiftVoucherStatus
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.model.UserProfile
@@ -37,7 +39,7 @@ enum class StockStatusFilter(val label: String, val status: StockStatus?) {
 }
 
 data class SupervisorDraftState(
-    val context: org.example.project.domain.model.ActiveShiftContext? = null,
+    val context: ActiveShiftContext? = null,
     val restored: Boolean = false,
     val shiftLabel: String = SHIFT_OPTIONS.first(),
     val searchQuery: String = "",
@@ -141,6 +143,9 @@ data class VoucherRequest(
 ) {
     fun matches(voucher: ShiftVoucher): Boolean =
         voucher.branchId == branchId && voucher.shiftDateIso == date && voucher.shiftType == slot
+
+    internal fun matchesContext(context: ActiveShiftContext?): Boolean =
+        context == null || (context.branchId == branchId && context.shiftDateIso == date && context.shiftSlot == slot)
 }
 
 data class ShiftVoucherUiState(
@@ -154,6 +159,10 @@ data class ShiftVoucherUiState(
 ) {
     // A missing voucher during load/failure must never enable direct dispatch.
     val usesVoucher: Boolean get() = request != null || voucher != null
+
+    internal fun canEditQuantities(context: ActiveShiftContext?): Boolean =
+        !isLoading && !isFinalizing && voucher?.status == ShiftVoucherStatus.OPEN &&
+            request != null && request.matchesContext(context) && request.matches(voucher)
 }
 
 data class PilotUiState(

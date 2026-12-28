@@ -1,5 +1,13 @@
 package org.example.project.ui
 
+import io.github.jan.supabase.exceptions.HttpRequestException
+import io.github.jan.supabase.postgrest.exception.PostgrestRestException
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.get
+import io.ktor.http.HttpStatusCode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -12,8 +20,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerializationException
 import org.example.project.data.FakeInventoryRepository
 import org.example.project.data.InventoryRepository
+import org.example.project.data.voucherDiagnostic
 import org.example.project.domain.model.ActiveShiftContext
 import org.example.project.domain.model.ShiftSlot
 import org.example.project.domain.model.ShiftVoucher
@@ -32,6 +42,7 @@ import org.example.project.ui.state.LoginRoleMode
 import org.example.project.ui.state.PilotViewModel
 import org.example.project.ui.state.StockStatusFilter
 import org.example.project.ui.state.SupervisorDraftState
+import org.example.project.ui.state.userMessage
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PilotViewModelTest {
@@ -842,6 +853,78 @@ class PilotViewModelTest {
         assertNotNull(vm.uiState.value.shiftVoucher.voucher)
         assertTrue(repo.writes.isEmpty())
         assertEquals(0, repo.finalizations)
+    }
+
+    @Test
+    fun postgrestErrorsAreNotConnectivityFailures() = runTest {
+        suspend fun failure(status: HttpStatusCode, code: String): PostgrestRestException {
+            val client = HttpClient(MockEngine { respond("", status) })
+            return try {
+                PostgrestRestException("server detail", null, null, code, client.get("https://example.invalid"))
+            } finally {
+                client.close()
+            }
+        }
+        val missing = failure(HttpStatusCode.NotFound, "PGRST205")
+        assertEquals("SCHEMA HTTP=404 code=PGRST205", missing.voucherDiagnostic())
+        val repo = object : InventoryRepository by FakeInventoryRepository.createDemo(UserRole.STAFF) {
+            override suspend fun getOrCreateOpenShiftVoucher(
+                branchId: String, shiftDateIso: String, shiftType: ShiftSlot, note: String?,
+            ): Result<ShiftVoucher> = Result.failure(missing)
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val state = vm.uiState.value
+        assertTrue(state.auth is AuthState.Authenticated)
+        assertTrue(state.catalog.isNotEmpty())
+        assertFalse(state.shiftVoucher.isLoading)
+        assertTrue(state.shiftVoucher.usesVoucher)
+        assertNull(state.shiftVoucher.voucher)
+        assertFalse(state.shiftVoucher.canEditQuantities(state.supervisorDraft.context))
+        assertEquals("ساختار پایگاه داده سرور به‌روز نیست. با مدیر سامانه تماس بگیرید.", state.shiftVoucher.error)
+        val denied = failure(HttpStatusCode.Forbidden, "42501")
+        assertEquals("PERMISSION HTTP=403 code=42501", denied.voucherDiagnostic())
+        assertEquals("دسترسی لازم برای این عملیات را ندارید.", denied.userMessage("fallback"))
+        assertEquals("fallback", failure(HttpStatusCode.InternalServerError, "XX000").userMessage("fallback"))
+        assertEquals("fallback", SerializationException("https://example.invalid مقدار").userMessage("fallback"))
+        val offline = HttpRequestException("failed", HttpRequestBuilder())
+        assertEquals("TRANSPORT", offline.voucherDiagnostic())
+        assertEquals("ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.", offline.userMessage("fallback"))
+    }
+
+    @Test
+    fun delayedFlagAloneDoesNotDiscardTheOpenVoucherOrRestartItsLoad() = runTest {
+        val repo = ControlledVouchers()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val initial = assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        vm.confirmShift(ActiveShiftContext(initial.branchId, initial.shiftDateIso, initial.shiftType, null, "سرشیفت"))
+        advanceUntilIdle()
+        val loaded = vm.uiState.value.shiftVoucher
+        repo.failLoad = true
+        vm.updateDelayedEntry(true, initial.shiftDateIso, initial.shiftType)
+        advanceUntilIdle()
+        val delayed = assertNotNull(vm.uiState.value.supervisorDraft.context)
+        assertTrue(delayed.isDelayed)
+        assertEquals(loaded, vm.uiState.value.shiftVoucher)
+        assertTrue(loaded.canEditQuantities(delayed))
+        assertFalse(loaded.copy(isLoading = true).canEditQuantities(delayed))
+        assertFalse(loaded.copy(isFinalizing = true).canEditQuantities(delayed))
+        assertFalse(loaded.copy(voucher = initial.copy(status = ShiftVoucherStatus.FINALIZED)).canEditQuantities(delayed))
+        assertFalse(loaded.canEditQuantities(delayed.copy(branchId = "other")))
+        assertFalse(loaded.canEditQuantities(delayed.copy(shiftDateIso = "2024-01-03")))
+        val otherSlot = ShiftSlot.entries.first { it != delayed.shiftSlot }
+        assertFalse(loaded.canEditQuantities(delayed.copy(shiftSlot = otherSlot)))
+
+        repo.failLoad = false
+        vm.updateDelayedEntry(true, "2024-01-03", ShiftSlot.NIGHT)
+        val loading = vm.uiState.value.shiftVoucher
+        assertTrue(loading.isLoading)
+        vm.updateDelayedEntry(true, "2024-01-03", ShiftSlot.NIGHT)
+        assertEquals(loading, vm.uiState.value.shiftVoucher)
+        advanceUntilIdle()
+        assertEquals("2024-01-03", vm.uiState.value.shiftVoucher.voucher?.shiftDateIso)
+        assertTrue(vm.uiState.value.shiftVoucher.canEditQuantities(vm.uiState.value.supervisorDraft.context))
     }
 
     @Test

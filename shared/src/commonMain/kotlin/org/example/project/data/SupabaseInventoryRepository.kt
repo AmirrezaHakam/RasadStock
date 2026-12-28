@@ -1,4 +1,4 @@
-﻿@file:OptIn(kotlin.time.ExperimentalTime::class, kotlin.uuid.ExperimentalUuidApi::class)
+@file:OptIn(kotlin.time.ExperimentalTime::class, kotlin.uuid.ExperimentalUuidApi::class)
 
 package org.example.project.data
 
@@ -710,12 +710,15 @@ class SupabaseInventoryRepository(
         }.sortedBy { it.name }
     }
 
+    private inline fun <T> voucherResult(operation: String, block: () -> T): Result<T> =
+        runCatching(block).onFailure { println("Voucher $operation failed: ${it.voucherDiagnostic()}") }
+
     override suspend fun getOrCreateOpenShiftVoucher(
         branchId: String,
         shiftDateIso: String,
         shiftType: ShiftSlot,
         note: String?,
-    ): Result<ShiftVoucher> = runCatching {
+    ): Result<ShiftVoucher> = voucherResult("load") {
         val session = currentSession().getOrThrow() ?: error("Authentication required")
         require(session.activeBranchId == branchId) { "شعبه فعال تغییر کرده است." }
         require(shiftDateIso.isNotBlank()) { "تاریخ شیفت الزامی است." }
@@ -725,7 +728,7 @@ class SupabaseInventoryRepository(
             require(existing.status == ShiftVoucherStatus.OPEN) {
                 "حواله این شیفت قبلاً نهایی شده است."
             }
-            return@runCatching existing.copy(items = fetchVoucherItems(existing.id))
+            return@voucherResult existing.copy(items = fetchVoucherItems(existing.id))
         }
 
         val newId = Uuid.random().toString()
@@ -757,7 +760,7 @@ class SupabaseInventoryRepository(
         itemId: String,
         qtyBase: Double,
         note: String?,
-    ): Result<ShiftVoucherItem> = runCatching {
+    ): Result<ShiftVoucherItem> = voucherResult("upsert") {
         val session = currentSession().getOrThrow() ?: error("Authentication required")
         require(qtyBase.isFinite() && qtyBase > 0.0) { "مقدار کالا باید عددی و بیشتر از صفر باشد." }
 
@@ -778,7 +781,7 @@ class SupabaseInventoryRepository(
     override suspend fun removeVoucherItem(
         voucherId: String,
         itemId: String,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = voucherResult("remove") {
         client.from(TABLE_SHIFT_VOUCHER_ITEMS).delete {
             filter {
                 eq("voucher_id", voucherId)
@@ -787,7 +790,7 @@ class SupabaseInventoryRepository(
         }
     }
 
-    override suspend fun finalizeShiftVoucher(voucherId: String): Result<ShiftVoucher> = runCatching {
+    override suspend fun finalizeShiftVoucher(voucherId: String): Result<ShiftVoucher> = voucherResult("finalize") {
         client.postgrest.rpc(
             "finalize_shift_voucher",
             buildJsonObject { put("p_voucher_id", voucherId) },

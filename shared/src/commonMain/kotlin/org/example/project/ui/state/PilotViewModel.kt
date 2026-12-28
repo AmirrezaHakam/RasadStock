@@ -29,6 +29,8 @@ import kotlinx.coroutines.launch
 import org.example.project.config.AppBuildConfig
 import org.example.project.data.FakeInventoryRepository
 import org.example.project.data.InventoryRepository
+import org.example.project.data.RemoteFailure
+import org.example.project.data.remoteFailure
 import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.CatalogItemDraft
 import org.example.project.domain.model.DispatchDraftLine
@@ -55,19 +57,24 @@ private const val INVALID_QUANTITY = "مقدار وارد شده معتبر نی
 private const val NETWORK_ERROR_MESSAGE = "ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید."
 private const val SESSION_EXPIRED_MESSAGE = "نشست کاربری شما منقضی شد. لطفاً دوباره وارد شوید."
 private val NETWORK_HINTS = listOf(
-    "network", "timeout", "timed out", "connect", "resolve", "offline", "unreachable", "socket", "http", "ioexception",
+    "network", "timeout", "timed out", "connect", "resolve", "offline", "unreachable", "socket", "ioexception",
 )
 
 // Persian domain messages pass through; raw English Postgrest/Ktor/network text never reaches a banner.
 internal fun Throwable.userMessage(fallback: String): String {
     val raw = message?.trim().orEmpty()
-    if (raw.any { it in '\u0600'..'\u06FF' }) return raw
     val lower = raw.lowercase()
-    val kind = (this::class.simpleName ?: "").lowercase()
-    return when {
-        "invalid login" in lower || "invalid_credentials" in lower -> "ایمیل یا رمز عبور نادرست است."
-        NETWORK_HINTS.any { it in lower || it in kind } -> NETWORK_ERROR_MESSAGE
-        else -> fallback
+    if ("invalid login" in lower || "invalid_credentials" in lower) return "ایمیل یا رمز عبور نادرست است."
+    return when (remoteFailure()) {
+        RemoteFailure.SCHEMA -> "ساختار پایگاه داده سرور به‌روز نیست. با مدیر سامانه تماس بگیرید."
+        RemoteFailure.PERMISSION -> "دسترسی لازم برای این عملیات را ندارید."
+        RemoteFailure.TRANSPORT -> NETWORK_ERROR_MESSAGE
+        RemoteFailure.RESPONSE, RemoteFailure.SERIALIZATION -> fallback
+        null -> {
+            if (raw.any { it in '\u0600'..'\u06FF' }) return raw
+            val kind = this::class.simpleName.orEmpty().lowercase()
+            if (NETWORK_HINTS.any { it in lower || it in kind }) NETWORK_ERROR_MESSAGE else fallback
+        }
     }
 }
 
@@ -162,6 +169,9 @@ class PilotViewModel(
                 persistDraft()
             }
         }.onFailure { storageError() }
+        // The delayed flag alone does not change the voucher key.
+        val active = _uiState.value.shiftVoucher
+        if (active.canEditQuantities(updated) || (active.isLoading && active.request?.matchesContext(updated) == true)) return
         loadActiveShiftVoucher(updated.branchId, updated.shiftDateIso, updated.shiftSlot)
     }
 
@@ -571,10 +581,8 @@ class PilotViewModel(
 
     private fun PilotUiState.matchesRequest(request: VoucherRequest): Boolean {
         val session = (auth as? AuthState.Authenticated)?.session ?: return false
-        val context = supervisorDraft.context
         return shiftVoucher.request == request && session.activeBranchId == request.branchId &&
-            (context == null || (context.branchId == request.branchId &&
-                context.shiftDateIso == request.date && context.shiftSlot == request.slot))
+            request.matchesContext(supervisorDraft.context)
     }
 
     private fun PilotUiState.ownsVoucher(owner: ShiftVoucherUiState): Boolean =
@@ -599,8 +607,7 @@ class PilotViewModel(
                 generation, branch, shiftDateIso ?: ctx?.shiftDateIso ?: now.date.toString(),
                 shiftSlot ?: ctx?.shiftSlot ?: ShiftSlot.atHour(now.hour),
             )
-            if (ctx != null && (ctx.branchId != branch || ctx.shiftDateIso != request.date ||
-                    ctx.shiftSlot != request.slot)) return
+            if (!request.matchesContext(ctx)) return
             if (previous.pendingVoucherWrites > 0 && previous.voucher?.let(request::matches) == true) return
             ShiftVoucherUiState(request = request, isLoading = true)
         }
@@ -662,8 +669,7 @@ class PilotViewModel(
     ) {
         val owner = reserveVoucher { state ->
             val active = state.shiftVoucher
-            if (!state.ownsVoucher(active) || active.isLoading || active.isFinalizing ||
-                active.voucher?.status != ShiftVoucherStatus.OPEN) return onResult(false)
+            if (!state.ownsVoucher(active) || !active.canEditQuantities(state.supervisorDraft.context)) return onResult(false)
             active.copy(pendingVoucherWrites = active.pendingVoucherWrites + 1)
         }
         // Join the FIFO mutex in tap order, even when the scope uses Dispatchers.Default.
@@ -733,8 +739,7 @@ class PilotViewModel(
     fun finalizeActiveShiftVoucher() {
         val owner = reserveVoucher { state ->
             val active = state.shiftVoucher
-            if (!state.ownsVoucher(active) || active.isLoading || active.isFinalizing ||
-                active.voucher?.status != ShiftVoucherStatus.OPEN) return
+            if (!state.ownsVoucher(active) || !active.canEditQuantities(state.supervisorDraft.context)) return
             if (active.pendingVoucherWrites > 0) {
                 voucherError(active, "ثبت تغییرات کالاها تمام نشده است. دوباره تلاش کنید.")
                 return

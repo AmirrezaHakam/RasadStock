@@ -209,8 +209,8 @@ fun SupervisorDispatchScreen(
         }
     }
     val effectiveBusy = draft.isSubmitting || voucherState.isFinalizing
-    val effectiveEditable = !effectiveBusy && !draft.restored && !isVoucherLocked &&
-        (!isVoucherMode || activeVoucher != null)
+    val effectiveEditable = !effectiveBusy && !draft.restored &&
+        (!isVoucherMode || voucherState.canEditQuantities(draft.context))
     val effectiveAddCustom: (CatalogItem, String, (Boolean) -> Unit) -> Unit = { item, raw, result ->
         val add = if (isVoucherMode) onVoucherAddCustom else onAddCustom
         if (add == null) result(false)
@@ -1280,7 +1280,8 @@ private fun DraftReceiptContent(
     val status = AppThemeTokens.statusColors
     val activeVoucher = voucherState.voucher
     val isVoucherLocked = isVoucherMode && activeVoucher?.status == ShiftVoucherStatus.FINALIZED
-    val controlsEnabled = !isSubmitting && !isVoucherLocked && !restored
+    val controlsEnabled = !isSubmitting && !restored &&
+        (!isVoucherMode || voucherState.canEditQuantities(shiftContext))
     val now by produceState(localShiftTime()) {
         while (true) {
             value = localShiftTime()
