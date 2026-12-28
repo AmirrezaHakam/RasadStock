@@ -1,5 +1,8 @@
 package org.example.project.ui.state
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.example.project.domain.model.ActiveShiftContext
 import org.example.project.domain.model.MovementType
 import org.example.project.domain.util.BulkStockPreview
@@ -148,6 +151,40 @@ data class VoucherRequest(
         context == null || (context.branchId == branchId && context.shiftDateIso == date && context.shiftSlot == slot)
 }
 
+internal class QuantityEdit(val presets: List<UnitPreset>) {
+    var text by mutableStateOf("")
+    var presetId by mutableStateOf(presets.minByOrNull { it.sortOrder }?.id)
+    var saving by mutableStateOf(false)
+
+    fun select(id: String?) {
+        if (saving || id == presetId) return
+        text = ""
+        presetId = id
+    }
+}
+
+// Unsaved quantity fields belong to the open voucher, even while login replaces the editor.
+class QuantityEdits internal constructor() {
+    internal var editingItemId by mutableStateOf<String?>(null)
+    internal var editText by mutableStateOf("")
+    private val byItem = mutableMapOf<String, QuantityEdit>()
+
+    internal fun releasePendingInputs() {
+        byItem.values.forEach { it.saving = false }
+    }
+
+    internal fun reset() {
+        byItem.values.forEach {
+            it.text = ""
+            it.presetId = it.presets.minByOrNull { preset -> preset.sortOrder }?.id
+        }
+    }
+
+    internal fun forItem(item: CatalogItem): QuantityEdit =
+        byItem[item.id]?.takeIf { it.presets == item.presets }
+            ?: QuantityEdit(item.presets).also { byItem[item.id] = it }
+}
+
 data class ShiftVoucherUiState(
     val voucher: ShiftVoucher? = null,
     val items: List<ShiftVoucherItem> = emptyList(),
@@ -156,12 +193,14 @@ data class ShiftVoucherUiState(
     val error: String? = null,
     val request: VoucherRequest? = null,
     val pendingVoucherWrites: Int = 0,
+    val needsReload: Boolean = false,
+    internal val quantityEdits: QuantityEdits? = null,
 ) {
     // A missing voucher during load/failure must never enable direct dispatch.
     val usesVoucher: Boolean get() = request != null || voucher != null
 
     internal fun canEditQuantities(context: ActiveShiftContext?): Boolean =
-        !isLoading && !isFinalizing && voucher?.status == ShiftVoucherStatus.OPEN &&
+        !isLoading && !needsReload && !isFinalizing && voucher?.status == ShiftVoucherStatus.OPEN &&
             request != null && request.matchesContext(context) && request.matches(voucher)
 }
 

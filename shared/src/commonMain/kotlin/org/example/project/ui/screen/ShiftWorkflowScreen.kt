@@ -52,6 +52,7 @@ import org.example.project.ui.components.RasadClickableCard
 import org.example.project.ui.components.RasadSegmentedSelector
 import org.example.project.ui.components.rasadFieldColors
 import org.example.project.ui.state.PilotViewModel
+import org.example.project.ui.state.ShiftVoucherUiState
 import org.example.project.ui.state.SupervisorDraftState
 
 internal fun normalizePersianName(raw: String): String =
@@ -86,7 +87,7 @@ internal fun resolveEffectiveSupervisor(
 @Composable
 internal fun ShiftWorkspace(
     session: UserSession, repository: InventoryRepository, vm: PilotViewModel,
-    draft: SupervisorDraftState, error: String?,
+    draft: SupervisorDraftState, voucher: ShiftVoucherUiState, error: String?,
     onBackToManager: (() -> Unit)? = null,
     content: @Composable (shiftHeader: @Composable () -> Unit) -> Unit,
 ) {
@@ -119,7 +120,8 @@ internal fun ShiftWorkspace(
     val period = ShiftSlot.atHour(now.hour)
     var ready by remember { mutableStateOf(false) }
     var changing by remember { mutableStateOf(false) }
-    LaunchedEffect(branch, date, period) {
+    // The ticking clock supplies defaults for new shifts, never a new editor identity.
+    LaunchedEffect(session.profile.id, branch) {
         vm.restoreShift(session.profile.id, branch, date, period)
         ready = true
     }
@@ -392,7 +394,12 @@ internal fun ShiftWorkspace(
                         name = person?.fullName.orEmpty()
                     }
                     if (name.isNotBlank()) {
-                        vm.confirmShift(ActiveShiftContext(branch, date, slot, supervisorId, name, period))
+                        val target = if (current != null && voucher.voucher?.status == ShiftVoucherStatus.OPEN) {
+                            current.copy(shiftSlot = slot, supervisorId = supervisorId, supervisorName = name)
+                        } else {
+                            ActiveShiftContext(branch, date, slot, supervisorId, name, period)
+                        }
+                        vm.confirmShift(target)
                         changing = false
                     }
                 },
@@ -493,7 +500,8 @@ internal fun ShiftWorkspace(
                             }
                         }
                     }
-                    val canChange = !draft.isSubmitting && !draft.restored
+                    val canChange = !draft.isSubmitting && !draft.restored && !voucher.isLoading &&
+                        !voucher.isFinalizing && voucher.pendingVoucherWrites == 0
                     Surface(
                         onClick = { changing = true },
                         enabled = canChange,
@@ -1168,7 +1176,7 @@ internal fun ConsolidatedFeed(repository: InventoryRepository, branch: String, r
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
-    val historyEntries = remember(movements) { groupMovementsForHistory(movements) }
+    val historyEntries = remember(movements, lists) { groupMovementsForHistory(movements, lists) }
     val hasVouchers = lists.isNotEmpty() || historyEntries.any { it is HistoryFeedEntry.ConsolidatedVoucher }
     var selectedPeriod by rememberSaveable(branch) { mutableStateOf(SummaryPeriod.SEVEN_DAYS) }
     val today = localShiftTime().date
@@ -1392,12 +1400,12 @@ private fun ConsolidatedVoucherHistoryCard(entry: HistoryFeedEntry.ConsolidatedV
                 }
             }
             Text(
-                text = "کد حواله: ${entry.batchId.take(8)}" + (entry.shiftDate?.let { " • $it" } ?: ""),
+                text = entry.shiftDate?.let { "تاریخ شیفت: $it" } ?: "کد حواله: ${entry.batchId.take(8)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurface,
             )
             Text(
-                text = "ثبت‌کننده: ${entry.reportedBy.take(8)}",
+                text = "ثبت‌کننده: ${entry.reporterName}",
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
             )
@@ -1688,16 +1696,11 @@ private fun ConsolidatedShiftCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = list.slot.label,
+                            text = "${list.slot.label} • ${formatShiftDate(list.date)}",
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.onSurface,
                         )
                         if (list.hasDelayedEntry) DelayedEntryBadge("با تأخیر")
-                        Text(
-                            text = formatShiftDate(list.date),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                        )
                     }
                     Text(
                         text = toPersianDigits(list.submissions.toString()) + " حواله • " +

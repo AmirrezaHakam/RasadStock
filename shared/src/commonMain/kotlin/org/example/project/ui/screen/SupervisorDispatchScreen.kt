@@ -97,7 +97,6 @@ import org.example.project.domain.model.CatalogItem
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ShiftSlot
 import org.example.project.domain.model.ShiftVoucherStatus
-import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.util.adjustQuantity
 import org.example.project.domain.util.conversionPreviewText
 import org.example.project.domain.util.convertToBaseQuantity
@@ -114,35 +113,10 @@ import org.example.project.ui.components.AppTopBar
 import org.example.project.ui.components.InlineFeedbackBanner
 import org.example.project.ui.components.RasadCard
 import org.example.project.ui.components.rasadFieldColors
+import org.example.project.ui.state.QuantityEdit
+import org.example.project.ui.state.QuantityEdits
 import org.example.project.ui.state.ShiftVoucherUiState
 import org.example.project.ui.state.SupervisorDraftState
-
-private class QuantityEdit(val presets: List<UnitPreset>) {
-    var text by mutableStateOf("")
-    var presetId by mutableStateOf(presets.minByOrNull { it.sortOrder }?.id)
-    var saving by mutableStateOf(false)
-
-    fun select(id: String?) {
-        if (saving || id == presetId) return
-        text = ""
-        presetId = id
-    }
-}
-
-private class QuantityEdits {
-    private val byItem = mutableMapOf<String, QuantityEdit>()
-
-    fun reset() {
-        byItem.values.forEach {
-            it.text = ""
-            it.presetId = it.presets.minByOrNull { preset -> preset.sortOrder }?.id
-        }
-    }
-
-    fun forItem(item: CatalogItem): QuantityEdit =
-        byItem[item.id]?.takeIf { it.presets == item.presets }
-            ?: QuantityEdit(item.presets).also { byItem[item.id] = it }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -168,7 +142,7 @@ fun SupervisorDispatchScreen(
     onClearMessages: () -> Unit,
     voucherState: ShiftVoucherUiState = ShiftVoucherUiState(),
     onVoucherAddCustom: ((CatalogItem, String, (Boolean) -> Unit) -> Unit)? = null,
-    onVoucherSetQuantity: ((CatalogItem, String) -> Unit)? = null,
+    onVoucherSetQuantity: ((CatalogItem, String, (Boolean) -> Unit) -> Unit)? = null,
     onVoucherDecrease: ((String, Double) -> Unit)? = null,
     onVoucherRemoveItem: ((String) -> Unit)? = null,
     onVoucherFinalize: (() -> Unit)? = null,
@@ -179,14 +153,12 @@ fun SupervisorDispatchScreen(
     onModeSwitch: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val edits = remember(
+    val edits = voucherState.quantityEdits ?: remember(
         draft.context?.copy(isDelayed = false), voucherState.voucher?.id, draft.restored,
     ) { QuantityEdits() }
     var showMobileDraftSheet by remember { mutableStateOf(false) }
     var showFinalizeConfirm by remember(edits) { mutableStateOf(false) }
-    var editingVoucherItem by remember(edits) { mutableStateOf<Pair<CatalogItem, Double>?>(null) }
-    var editQtyText by remember { mutableStateOf("") }
-    var editQtyError by remember { mutableStateOf<String?>(null) }
+    var editQtyError by remember(edits) { mutableStateOf<String?>(null) }
 
     val catalogById = remember(fullCatalog) { fullCatalog.associateBy { it.id } }
     val activeVoucher = voucherState.voucher
@@ -229,8 +201,8 @@ fun SupervisorDispatchScreen(
     val openEditDialog: (String, Double) -> Unit = { itemId, currentQty ->
         val cat = catalogById[itemId]
         if (cat != null && onVoucherSetQuantity != null && effectiveEditable) {
-            editingVoucherItem = cat to currentQty
-            editQtyText = formatQuantity(currentQty)
+            edits.editingItemId = cat.id
+            edits.editText = formatQuantity(currentQty)
             editQtyError = null
         }
     }
@@ -454,16 +426,18 @@ fun SupervisorDispatchScreen(
         )
     }
 
-    editingVoucherItem?.let { (catItem, _) ->
+    edits.editingItemId?.let(catalogById::get)?.let { catItem ->
+        var saving by remember(edits, catItem.id) { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { editingVoucherItem = null },
+            onDismissRequest = { if (!saving) edits.editingItemId = null },
             title = { Text("ویرایش مقدار ${catItem.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = editQtyText,
+                        value = edits.editText,
+                        enabled = !saving,
                         onValueChange = {
-                            editQtyText = it
+                            edits.editText = it
                             editQtyError = null
                         },
                         label = { Text("مقدار (${catItem.baseUnit})") },
@@ -482,13 +456,19 @@ fun SupervisorDispatchScreen(
             },
             confirmButton = {
                 Button(
-                    enabled = effectiveEditable,
+                    enabled = effectiveEditable && !saving,
                     onClick = {
-                        if (parsePositiveNumber(editQtyText) == null) {
+                        if (parsePositiveNumber(edits.editText) == null) {
                             editQtyError = "مقدار باید عددی و بیشتر از صفر باشد."
                         } else {
-                            onVoucherSetQuantity?.invoke(catItem, editQtyText)
-                            editingVoucherItem = null
+                            saving = true
+                            onVoucherSetQuantity?.invoke(catItem, edits.editText) { success ->
+                                scope.launch {
+                                    saving = false
+                                    if (success) edits.editingItemId = null
+                                    else editQtyError = "ذخیره مقدار تأیید نشد. مقدار را بررسی و دوباره تلاش کنید."
+                                }
+                            }
                         }
                     },
                 ) {
@@ -496,7 +476,7 @@ fun SupervisorDispatchScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { editingVoucherItem = null }) {
+                TextButton(onClick = { edits.editingItemId = null }, enabled = !saving) {
                     Text("انصراف")
                 }
             },
@@ -1368,7 +1348,12 @@ private fun DraftReceiptContent(
                         contentColor = if (isVoucherLocked) status.healthyContent else status.lowContent,
                     ) {
                         Text(
-                            text = if (isVoucherLocked) "نهایی شده (قفل)" else "باز • قابل ویرایش",
+                            text = when {
+                                isVoucherLocked -> "نهایی شده (قفل)"
+                                voucherState.isLoading -> "در حال به‌روزرسانی"
+                                voucherState.needsReload -> "نیاز به بارگذاری مجدد"
+                                else -> "باز • قابل ویرایش"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -1399,7 +1384,7 @@ private fun DraftReceiptContent(
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                 )
-            } else if (voucherState.error != null && activeVoucher == null) {
+            } else if (voucherState.error != null && (activeVoucher == null || voucherState.needsReload)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

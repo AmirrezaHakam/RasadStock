@@ -94,6 +94,7 @@ fun App(
                                 repository = activeRepository,
                                 vm = viewModel,
                                 draft = state.supervisorDraft,
+                                voucher = state.shiftVoucher,
                                 error = state.errorMessage,
                                 onBackToManager = backToManager,
                             ) { shiftHeader ->

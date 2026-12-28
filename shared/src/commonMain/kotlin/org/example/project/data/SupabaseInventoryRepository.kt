@@ -19,8 +19,12 @@ import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.query.Columns
 import org.example.project.domain.util.localShiftTime
+import org.example.project.domain.util.FinalizedShift
+import org.example.project.domain.util.mergeShiftLists
+import org.example.project.domain.util.shiftTotals
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Clock
+import kotlin.concurrent.Volatile
 import kotlin.uuid.Uuid
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -45,8 +49,10 @@ class SupabaseInventoryRepository(
 ) : InventoryRepository {
 
     private var activeBranchId: String? = null
+    @Volatile private var explicitSignOut = false
 
     override suspend fun signIn(email: String, password: String): Result<UserSession> = runCatching {
+        explicitSignOut = false
         client.auth.signInWith(Email) {
             this.email = email
             this.password = password
@@ -61,18 +67,20 @@ class SupabaseInventoryRepository(
             when (status) {
                 is SessionStatus.Authenticated -> wasAuthenticated = true
                 is SessionStatus.NotAuthenticated -> {
-                    if (wasAuthenticated && !status.isSignOut) emit(Unit)
+                    // SDK 3.9 also sets isSignOut when a rejected refresh clears the session.
+                    if (wasAuthenticated && !explicitSignOut && client.auth.sessionStatus.value == status) emit(Unit)
                     wasAuthenticated = false
                 }
-                else -> Unit
+                SessionStatus.Initializing, is SessionStatus.RefreshFailure -> Unit
             }
         }
     }
 
     override suspend fun signOut(): Result<Unit> = runCatching {
+        explicitSignOut = true
         client.auth.signOut()
         activeBranchId = null
-    }
+    }.onFailure { explicitSignOut = false }
 
     override suspend fun updatePassword(newPassword: String): Result<Unit> {
         return try {
@@ -104,6 +112,9 @@ class SupabaseInventoryRepository(
 
     override suspend fun currentSession(): Result<UserSession?> = runCatching {
         client.auth.awaitInitialization()
+        check(client.auth.sessionStatus.value !is SessionStatus.RefreshFailure) {
+            "تمدید نشست در حال انجام است. پس از برقراری ارتباط دوباره تلاش کنید."
+        }
         buildSession(preferredBranchId = activeBranchId)
     }
 
@@ -485,13 +496,7 @@ class SupabaseInventoryRepository(
         }
 
         val userIds = (dispatches.map { it.submittedBy } + movements.map { it.reportedBy }).distinct()
-        val userNames = if (userIds.isEmpty()) {
-            emptyMap()
-        } else {
-            client.from(TABLE_PROFILES).select {
-                filter { isIn("id", userIds) }
-            }.decodeList<ProfileNameRow>().associate { it.id to it.fullName }
-        }
+        val userNames = profileNames(userIds)
 
         val movementRecords = movements.map { row ->
             StockMovementRecord(
@@ -658,14 +663,49 @@ class SupabaseInventoryRepository(
         }
     }
 
+    // Load complete vouchers independently of the recent movement feed's row limit.
+    private suspend fun finalizedShifts(
+        branch: String, fromDate: String? = null, toDate: String? = null,
+    ): List<FinalizedShift> {
+        val columns = Columns.list(
+            "id,shift_date,shift_type,finalized_at,supervisor:profiles!finalized_by(full_name)," +
+                "lines:shift_voucher_items(item_id,qty_base,items(name,base_unit))"
+        )
+        val shifts = mutableListOf<FinalizedShift>()
+        val pageSize = 100L
+        while (true) {
+            val offset = shifts.size.toLong()
+            val page = client.from(TABLE_SHIFT_VOUCHERS).select(columns) {
+                filter {
+                    eq("branch_id", branch)
+                    eq("status", "FINALIZED")
+                    if (fromDate != null) gte("shift_date", fromDate)
+                    if (toDate != null) lte("shift_date", toDate)
+                }
+                order("shift_date", Order.DESCENDING)
+                order("shift_type", Order.DESCENDING)
+                range(offset, offset + pageSize - 1)
+            }.decodeList<FinalizedShiftRow>()
+            page.mapTo(shifts) { row ->
+                FinalizedShift(
+                    row.id, row.date, row.slot, row.finalizedAt, row.supervisor?.fullName.orEmpty(),
+                    row.lines.map { ShiftItem(it.id, it.items.name, it.items.unit, it.quantity) },
+                )
+            }
+            if (page.size < pageSize) return shifts
+        }
+    }
+
     override suspend fun shiftLists(branch: String): Result<List<ShiftList>> = runCatching {
-        client.from("v_shift_consolidated_lists").select {
+        val legacy = client.from("v_shift_consolidated_lists").select {
             filter { eq("branch_id", branch) }
             order("last_updated_at", Order.DESCENDING)
-        }.decodeList()
+        }.decodeList<ShiftList>()
+        mergeShiftLists(branch, legacy, finalizedShifts(branch)) { shiftItems(it).getOrThrow() }
     }
 
     override suspend fun shiftItems(list: ShiftList): Result<List<ShiftItem>> = runCatching {
+        list.consolidatedItems?.let { return@runCatching it }
         client.from("v_shift_consolidated_items").select {
             filter {
                 eq("branch_id", list.branchId)
@@ -700,14 +740,8 @@ class SupabaseInventoryRepository(
             if (page.size < pageSize) break
             offset += pageSize
         }
-        rows.groupBy { it.itemId }.map { (itemId, group) ->
-            ShiftItem(
-                itemId = itemId,
-                name = group.first().name,
-                unit = group.first().unit,
-                quantity = group.sumOf { it.quantity },
-            )
-        }.sortedBy { it.name }
+        rows += finalizedShifts(branch, fromDateIso, toDateIso).flatMap { it.items }
+        rows.shiftTotals()
     }
 
     private inline fun <T> voucherResult(operation: String, block: () -> T): Result<T> =
@@ -824,7 +858,22 @@ class SupabaseInventoryRepository(
             }.decodeList<ItemNameRow>().associate { it.id to it.name }
         }
 
-        rows.map { row -> row.copy(itemName = itemNames[row.itemId].orEmpty()) }
+        val reporterIds = rows.filter { it.movementType == MovementType.DISPATCH && it.batchId != null }
+            .map { it.reportedBy }.distinct()
+        val names = profileNames(reporterIds)
+        rows.map { row ->
+            row.copy(
+                itemName = itemNames[row.itemId].orEmpty(),
+                reportedByName = names[row.reportedBy].orEmpty(),
+            )
+        }
+    }
+
+    private suspend fun profileNames(ids: List<String>): Map<String, String> {
+        if (ids.isEmpty()) return emptyMap()
+        return client.from(TABLE_PROFILES).select(Columns.list("id,full_name")) {
+            filter { isIn("id", ids) }
+        }.decodeList<ProfileNameRow>().associate { it.id to it.fullName }
     }
 
     private suspend fun findShiftVoucher(
@@ -964,6 +1013,25 @@ private data class ItemNameRow(val id: String, val name: String)
 
 @Serializable
 private data class ProfileNameRow(val id: String, @SerialName("full_name") val fullName: String)
+
+@Serializable
+private data class FinalizedShiftRow(
+    val id: String,
+    @SerialName("shift_date") val date: String,
+    @SerialName("shift_type") val slot: ShiftSlot,
+    @SerialName("finalized_at") val finalizedAt: String,
+    val supervisor: Supervisor?,
+    val lines: List<Line>,
+) {
+    @Serializable
+    data class Supervisor(@SerialName("full_name") val fullName: String)
+
+    @Serializable
+    data class Line(@SerialName("item_id") val id: String, @SerialName("qty_base") val quantity: Double, val items: Item)
+
+    @Serializable
+    data class Item(val name: String, @SerialName("base_unit") val unit: String)
+}
 
 @Serializable
 private data class ShiftVoucherInsert(

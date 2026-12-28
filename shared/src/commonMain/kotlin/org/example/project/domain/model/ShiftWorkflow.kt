@@ -2,6 +2,7 @@ package org.example.project.domain.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 @Serializable
 enum class ShiftSlot(val label: String) {
@@ -54,6 +55,8 @@ data class ShiftList(
     @SerialName("total_distinct_items") val itemCount: Int,
     @SerialName("total_quantity") val totalQuantity: Double,
     @SerialName("has_delayed_entry") val hasDelayedEntry: Boolean = false,
+    @Transient val voucherId: String? = null,
+    @Transient val consolidatedItems: List<ShiftItem>? = null,
 )
 
 @Serializable

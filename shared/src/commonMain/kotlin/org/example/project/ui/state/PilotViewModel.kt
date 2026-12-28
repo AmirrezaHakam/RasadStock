@@ -68,6 +68,7 @@ internal fun Throwable.userMessage(fallback: String): String {
     if ("invalid login" in lower || "invalid_credentials" in lower) return "ایمیل یا رمز عبور نادرست است."
     return when (remoteFailure()) {
         RemoteFailure.SCHEMA -> "ساختار پایگاه داده سرور به‌روز نیست. با مدیر سامانه تماس بگیرید."
+        RemoteFailure.UNAUTHORIZED -> "تأیید نشست ناموفق بود. دوباره تلاش کنید و در صورت نیاز با همان حساب وارد شوید."
         RemoteFailure.PERMISSION -> "دسترسی لازم برای این عملیات را ندارید."
         RemoteFailure.TRANSPORT -> NETWORK_ERROR_MESSAGE
         RemoteFailure.RESPONSE, RemoteFailure.SERIALIZATION -> fallback
@@ -92,13 +93,28 @@ class PilotViewModel(
     private val voucherGeneration = MutableStateFlow(0L)
     private val voucherWrites = Mutex()
 
+    // Keep an interrupted editor private while the login screen is visible.
+    private data class InterruptedVoucher(
+        val userId: String,
+        val draft: SupervisorDraftState,
+        val active: ShiftVoucherUiState,
+        val draftRequestId: String?,
+    )
+    private var interrupted: InterruptedVoucher? = null
+
     fun restoreShift(user: String, branch: String, date: String, period: ShiftSlot) {
         if (_uiState.value.supervisorDraft.isSubmitting || _uiState.value.shiftVoucher.isFinalizing) return
         val local = storage?.let { ShiftRecords(it, user, branch) } ?: return
         records = local
         runCatching {
-            val draft = _uiState.value.supervisorDraft
+            val state = _uiState.value
+            val draft = state.supervisorDraft
             val current = draft.context?.takeIf { it.branchId == branch }
+            // Voucher lines live separately from legacy draftLines. Re-entering the
+            // workspace after midnight must not invalidate their owner or a pending write.
+            if (current != null && state.shiftVoucher.request?.matchesContext(current) == true &&
+                (state.shiftVoucher.voucher?.status == ShiftVoucherStatus.OPEN ||
+                    (state.shiftVoucher.voucher == null && current.shiftDateIso != date))) return
             if (current != null && (current.isDelayed || draft.draftLines.isNotEmpty() || current.appliesOn(date, period))) return
             val saved = local.draft()?.takeIf { it.items.isNotEmpty() }
             val active = saved?.context
@@ -117,7 +133,8 @@ class PilotViewModel(
     }
 
     fun confirmShift(context: ActiveShiftContext) {
-        if (_uiState.value.supervisorDraft.isSubmitting || _uiState.value.shiftVoucher.isFinalizing) return
+        val state = _uiState.value
+        if (state.supervisorDraft.isSubmitting || state.shiftVoucher.isFinalizing || state.shiftVoucher.pendingVoucherWrites > 0) return
         runCatching {
             records?.confirm(context)
             _uiState.update { it.copy(supervisorDraft = it.supervisorDraft.copy(
@@ -223,12 +240,31 @@ class PilotViewModel(
         }
     }
 
-    // Unexpected expiry only: the saved shift draft stays on disk for the next sign-in.
     private fun handleSessionExpired() {
-        if (_uiState.value.auth !is AuthState.Authenticated) return
+        val state = _uiState.value
+        val session = (state.auth as? AuthState.Authenticated)?.session ?: return
+        val active = state.shiftVoucher
+        val draft = state.supervisorDraft
+        val request = active.request
+        interrupted = if (request != null && request.branchId == session.activeBranchId &&
+            request.matchesContext(draft.context) &&
+            active.voucher?.status != ShiftVoucherStatus.FINALIZED &&
+            (draft.context != null || active.items.isNotEmpty() || active.pendingVoucherWrites > 0)
+        ) {
+            InterruptedVoucher(
+                session.profile.id, draft.copy(isSubmitting = false),
+                active.copy(
+                    request = request.copy(generation = voucherGeneration.updateAndGet { it + 1 }),
+                    isLoading = false, isFinalizing = false, pendingVoucherWrites = 0, needsReload = true,
+                ),
+                requestId,
+            )
+        } else null
         records = null
         requestId = null
-        _uiState.update { PilotUiState(auth = AuthState.LoggedOut, errorMessage = SESSION_EXPIRED_MESSAGE) }
+        val message = if (interrupted == null) SESSION_EXPIRED_MESSAGE else
+            "نشست شما منقضی شد. برای ادامه همین حواله با همان حساب دوباره وارد شوید و مقادیر ذخیره‌شده را بررسی کنید."
+        _uiState.value = PilotUiState(auth = AuthState.LoggedOut, errorMessage = message)
     }
 
     // Only the SDK's locally authenticated user may reopen their own saved lines.
@@ -258,6 +294,7 @@ class PilotViewModel(
     fun enterDemoManager() = enterDemoSession(UserRole.MANAGER)
 
     private fun enterDemoSession(role: UserRole) {
+        interrupted = null
         onEnterDemo?.let {
             it(role)
             return
@@ -299,7 +336,12 @@ class PilotViewModel(
             )
         }
         scope.launch {
-            val result = repository.signIn(email.trim(), password)
+            val result = repository.signIn(email.trim(), password).mapCatching { session ->
+                val branch = interrupted?.takeIf { it.userId == session.profile.id }?.active?.request?.branchId
+                if (branch != null && branch != session.activeBranchId &&
+                    session.canAccessBranch(branch) && session.branches.any { it.id == branch }
+                ) repository.setActiveBranch(branch).getOrThrow() else session
+            }
             result.fold(
                 onSuccess = { session ->
                     if (mode == LoginRoleMode.MANAGER && !session.isAdmin) {
@@ -313,12 +355,19 @@ class PilotViewModel(
                         }
                         return@fold
                     }
+                    val resume = interrupted?.takeIf {
+                        it.userId == session.profile.id && it.active.request?.branchId == session.activeBranchId
+                    }
+                    interrupted = null
+                    requestId = resume?.draftRequestId
+                    resume?.active?.quantityEdits?.releasePendingInputs()
                     _uiState.update {
                         it.copy(
                             auth = AuthState.Authenticated(session),
                             openInDispatchMode = mode == LoginRoleMode.SUPERVISOR && session.isAdmin,
                             errorMessage = null,
-                            supervisorDraft = SupervisorDraftState(),
+                            supervisorDraft = resume?.draft ?: SupervisorDraftState(),
+                            shiftVoucher = resume?.active ?: ShiftVoucherUiState(),
                             manager = ManagerDashboardState(),
                             admin = AdminInventoryState(),
                         )
@@ -388,6 +437,7 @@ class PilotViewModel(
     fun signOut() {
         scope.launch {
             repository.signOut()
+            interrupted = null
             records = null
             requestId = null
             _uiState.update { PilotUiState(successMessage = "با موفقیت خارج شدید.", isDemoMode = false) }
@@ -618,16 +668,26 @@ class PilotViewModel(
             if (session.activeBranchId != branch || previous.isFinalizing ||
                 (previous.request?.generation ?: 0) >= generation) return
             val ctx = state.supervisorDraft.context
+            val pinned = previous.request?.takeIf {
+                it.branchId == branch && previous.voucher?.status != ShiftVoucherStatus.FINALIZED
+            }
             val request = VoucherRequest(
-                generation, branch, shiftDateIso ?: ctx?.shiftDateIso ?: now.date.toString(),
-                shiftSlot ?: ctx?.shiftSlot ?: ShiftSlot.atHour(now.hour),
+                generation, branch, shiftDateIso ?: ctx?.shiftDateIso ?: pinned?.date ?: now.date.toString(),
+                shiftSlot ?: ctx?.shiftSlot ?: pinned?.slot ?: ShiftSlot.atHour(now.hour),
             )
             if (!request.matchesContext(ctx)) return
-            if (previous.pendingVoucherWrites > 0 && previous.voucher?.let(request::matches) == true) return
-            ShiftVoucherUiState(request = request, isLoading = true)
+            if (previous.voucher?.let(request::matches) == true) {
+                if (previous.pendingVoucherWrites > 0 || previous.voucher.status == ShiftVoucherStatus.FINALIZED) return
+                previous.copy(request = request, isLoading = true, error = null)
+            } else {
+                ShiftVoucherUiState(request = request, isLoading = true)
+            }
         }
         val request = checkNotNull(loading.request)
         scope.launch {
+            // A write started before reauthentication may still be committing. Read
+            // its result before enabling edits, without replaying the quantity change.
+            if (loading.needsReload && loading.voucher != null) voucherWrites.withLock { }
             if (!_uiState.value.matchesRequest(request)) return@launch
             val result = repository.getOrCreateOpenShiftVoucher(
                 request.branchId, request.date, request.slot,
@@ -635,15 +695,19 @@ class PilotViewModel(
             )
             _uiState.update { state ->
                 if (!state.matchesRequest(request)) return@update state
-                val voucher = result.getOrNull()?.takeIf(request::matches)
+                val voucher = result.getOrNull()?.takeIf {
+                    request.matches(it) && (loading.voucher == null || loading.voucher.id == it.id)
+                }
                 val message = if (voucher == null) {
                     result.exceptionOrNull()?.userMessage("دریافت حواله فعال شیفت ناموفق بود.")
                         ?: "حواله با شیفت انتخابی مطابقت ندارد."
                 } else null
                 state.copy(shiftVoucher = loading.copy(
-                    voucher = voucher,
-                    items = voucher?.items.orEmpty(),
+                    voucher = voucher ?: loading.voucher,
+                    items = voucher?.items ?: loading.items,
                     isLoading = false,
+                    needsReload = voucher == null,
+                    quantityEdits = loading.quantityEdits ?: voucher?.let { QuantityEdits() },
                     error = message,
                 ))
             }
@@ -668,8 +732,8 @@ class PilotViewModel(
             positiveQuantity(deltaBase)?.let { adjustQuantity(current, -it) }
         }
 
-    fun setVoucherItemQuantity(item: CatalogItem, rawInput: String) =
-        mutateVoucherItem(item.id) { parsePositiveNumber(rawInput) }
+    fun setVoucherItemQuantity(item: CatalogItem, rawInput: String, onResult: (Boolean) -> Unit = {}) =
+        mutateVoucherItem(item.id, onResult = onResult) { parsePositiveNumber(rawInput) }
 
     fun upsertVoucherItem(item: CatalogItem, qtyBase: Double, note: String? = null) =
         mutateVoucherItem(item.id, note) { positiveQuantity(qtyBase) }

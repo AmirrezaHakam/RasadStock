@@ -30,12 +30,16 @@ import org.example.project.data.FakeInventoryRepository
 import org.example.project.data.InventoryRepository
 import org.example.project.data.voucherDiagnostic
 import org.example.project.domain.model.ActiveShiftContext
+import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ShiftSlot
 import org.example.project.domain.model.ShiftVoucher
 import org.example.project.domain.model.ShiftVoucherItem
 import org.example.project.domain.model.ShiftVoucherStatus
 import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.util.HistoryFeedEntry
+import org.example.project.domain.util.ShiftFeedEntry
+import org.example.project.domain.util.buildShiftCsv
+import org.example.project.domain.util.buildShiftFeedTimeline
 import org.example.project.domain.util.groupMovementsForHistory
 import org.example.project.domain.util.localShiftTime
 import org.example.project.domain.model.CatalogItem
@@ -44,6 +48,7 @@ import org.example.project.domain.model.MovementType
 import org.example.project.domain.model.StockMovementRecord
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UserRole
+import org.example.project.platform.DraftStorage
 import org.example.project.ui.screen.filterAdminItems
 import org.example.project.ui.screen.filterManagerSummary
 import org.example.project.ui.screen.managerCategoryOptions
@@ -736,6 +741,177 @@ class PilotViewModelTest {
 
     private fun PilotViewModel.syrup() = uiState.value.catalog.first { it.id == "item-syrup" }
 
+    private class ShiftStorage : DraftStorage {
+        private val data = mutableMapOf<String, String>()
+        override fun read(key: String) = data[key]
+        override fun write(key: String, value: String?) {
+            if (value == null) data.remove(key) else data[key] = value
+        }
+    }
+
+    @Test
+    fun midnightKeepsConfirmedNightVoucherAndPendingWriteThroughRefresh() = runTest {
+        val repo = ControlledVouchers()
+        val vm = PilotViewModel(repo, this, ShiftStorage())
+        advanceUntilIdle()
+        val auth = assertIs<AuthState.Authenticated>(vm.uiState.value.auth)
+        val night = ActiveShiftContext(FakeInventoryRepository.DEFAULT_BRANCH_ID, "2026-12-27", ShiftSlot.NIGHT, null, "شایان")
+        vm.restoreShift(auth.profile.id, night.branchId, night.shiftDateIso, night.shiftSlot)
+        vm.confirmShift(night)
+        advanceUntilIdle()
+        val item = vm.syrup()
+        vm.addCustomQuantityToVoucher(item, "۳")
+        advanceUntilIdle()
+        val before = assertNotNull(vm.uiState.value.shiftVoucher.voucher)
+        assertTrue(vm.uiState.value.supervisorDraft.draftLines.isEmpty())
+        val gate = CompletableDeferred<Unit>()
+        repo.writeGate = gate
+        vm.addCustomQuantityToVoucher(item, "۲")
+        advanceUntilIdle()
+
+        // The workspace clock crosses midnight while the second upsert is in flight.
+        vm.restoreShift(auth.profile.id, night.branchId, "2026-12-28", ShiftSlot.MORNING)
+        vm.refreshAll()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val after = vm.uiState.value
+        assertEquals(auth, after.auth)
+        assertEquals(night, after.supervisorDraft.context)
+        assertEquals(before.id, after.shiftVoucher.voucher?.id)
+        assertEquals("2026-12-27", after.shiftVoucher.voucher?.shiftDateIso)
+        assertEquals(ShiftSlot.NIGHT, after.shiftVoucher.voucher?.shiftType)
+        assertEquals(5.0, after.shiftVoucher.items.single().qtyBase)
+        assertEquals(0, after.shiftVoucher.pendingVoucherWrites)
+        assertEquals(listOf(before.id to 3.0, before.id to 5.0), repo.writes)
+    }
+
+    @Test
+    fun failedSameShiftRefreshRetainsItemsUntilRetryAndNeverLogsOut() = runTest {
+        val repo = ControlledVouchers()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val night = ActiveShiftContext(FakeInventoryRepository.DEFAULT_BRANCH_ID, "2026-12-27", ShiftSlot.NIGHT, null, "شایان")
+        vm.confirmShift(night)
+        advanceUntilIdle()
+        vm.addCustomQuantityToVoucher(vm.syrup(), "۳")
+        advanceUntilIdle()
+        val before = vm.uiState.value
+        repo.failLoad = true
+        vm.refreshAll()
+        assertEquals(before.shiftVoucher.items, vm.uiState.value.shiftVoucher.items)
+        advanceUntilIdle()
+        val failed = vm.uiState.value
+        assertEquals(before.auth, failed.auth)
+        assertEquals(night, failed.supervisorDraft.context)
+        assertEquals(before.shiftVoucher.voucher, failed.shiftVoucher.voucher)
+        assertEquals(before.shiftVoucher.items, failed.shiftVoucher.items)
+        assertNotNull(failed.shiftVoucher.error)
+        assertFalse(failed.shiftVoucher.canEditQuantities(night))
+        repo.failLoad = false
+        vm.loadActiveShiftVoucher()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.shiftVoucher.canEditQuantities(night))
+        assertEquals(before.shiftVoucher.items, vm.uiState.value.shiftVoucher.items)
+    }
+
+    @Test
+    fun expiryRestoresNightVoucherOnlyForItsOwnerAfterReauthentication() = runTest {
+        for (sameUser in listOf(true, false)) {
+            val expired = CompletableDeferred<Unit>()
+            val repo = ControlledVouchers(FakeInventoryRepository(initialUser = null))
+            val connection = object : InventoryRepository by repo {
+                override fun observeSessionExpired(): Flow<Unit> = flow {
+                    expired.await()
+                    emit(Unit)
+                }
+            }
+            val vm = PilotViewModel(connection, this, ShiftStorage())
+            advanceUntilIdle()
+            vm.signIn("staff@demo.local", "pass")
+            advanceUntilIdle()
+            val night = ActiveShiftContext(FakeInventoryRepository.DEFAULT_BRANCH_ID, "2024-01-02", ShiftSlot.NIGHT, null, "شایان")
+            vm.confirmShift(night)
+            advanceUntilIdle()
+            vm.addCustomQuantityToVoucher(vm.uiState.value.catalog.first(), "۴")
+            vm.setDraftNote("یادداشت شب")
+            advanceUntilIdle()
+            val before = vm.uiState.value.shiftVoucher
+            assertEquals(4.0, before.items.single().qtyBase)
+            val item = vm.uiState.value.catalog.first()
+            val edits = assertNotNull(before.quantityEdits)
+            edits.forItem(item).text = "۵"
+            edits.editingItemId = item.id
+            edits.editText = "۷"
+            expired.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(AuthState.LoggedOut, vm.uiState.value.auth)
+            assertTrue(assertNotNull(vm.uiState.value.errorMessage).contains("دوباره وارد شوید"))
+            assertNull(vm.uiState.value.shiftVoucher.voucher)
+            vm.signIn(if (sameUser) "staff@demo.local" else "manager@demo.local", "pass")
+            advanceUntilIdle()
+            val state = vm.uiState.value
+            assertIs<AuthState.Authenticated>(state.auth)
+            if (sameUser) {
+                assertEquals(night, state.supervisorDraft.context)
+                assertEquals("یادداشت شب", state.supervisorDraft.note)
+                assertEquals(before.voucher?.id, state.shiftVoucher.voucher?.id)
+                assertEquals(before.items, state.shiftVoucher.items)
+                assertTrue(state.shiftVoucher.canEditQuantities(night))
+                val resumed = assertNotNull(state.shiftVoucher.quantityEdits)
+                assertEquals("۵", resumed.forItem(item).text)
+                assertEquals(item.id, resumed.editingItemId)
+                assertEquals("۷", resumed.editText)
+            } else {
+                assertNull(state.supervisorDraft.context)
+                assertTrue(state.supervisorDraft.note.isEmpty())
+                assertTrue(state.shiftVoucher.items.isEmpty())
+                assertNull(state.shiftVoucher.quantityEdits)
+            }
+        }
+    }
+
+    @Test
+    fun reauthenticationWaitsForOutstandingSaveOnOriginalBranchWithoutReplayingIt() = runTest {
+        val branch = FakeInventoryRepository.SECOND_BRANCH_ID
+        val items = FakeInventoryRepository.defaultCatalog(branch)
+        val repo = ControlledVouchers(FakeInventoryRepository(seedItems = items, initialUser = null))
+        val expired = CompletableDeferred<Unit>()
+        val connection = object : InventoryRepository by repo {
+            override fun observeSessionExpired(): Flow<Unit> = flow {
+                expired.await()
+                emit(Unit)
+            }
+        }
+        val vm = PilotViewModel(connection, this)
+        advanceUntilIdle()
+        vm.signIn("manager@demo.local", "pass")
+        advanceUntilIdle()
+        vm.switchBranch(branch)
+        advanceUntilIdle()
+        val night = ActiveShiftContext(branch, "2024-01-02", ShiftSlot.NIGHT, null, "شایان")
+        vm.confirmShift(night)
+        advanceUntilIdle()
+        val id = assertNotNull(vm.uiState.value.shiftVoucher.voucher).id
+        val gate = CompletableDeferred<Unit>()
+        repo.writeGate = gate
+        vm.addCustomQuantityToVoucher(items.first(), "۳")
+        advanceUntilIdle()
+        expired.complete(Unit)
+        advanceUntilIdle()
+        vm.signIn("manager@demo.local", "pass")
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.shiftVoucher.isLoading)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val state = vm.uiState.value
+        assertEquals(branch, assertIs<AuthState.Authenticated>(state.auth).session.activeBranchId)
+        assertEquals(night, state.supervisorDraft.context)
+        assertEquals(id, state.shiftVoucher.voucher?.id)
+        assertEquals(3.0, state.shiftVoucher.items.single().qtyBase)
+        assertEquals(0, state.shiftVoucher.pendingVoucherWrites)
+        assertEquals(listOf(id to 3.0), repo.writes)
+    }
+
     @Test
     fun presetDecrementFloorsBothDraftAndVoucherAtZero() = runTest {
         val vm = PilotViewModel(ControlledVouchers(), this)
@@ -879,16 +1055,50 @@ class PilotViewModelTest {
         assertEquals(0, repo.finalizations)
     }
 
+    private suspend fun failure(status: HttpStatusCode, code: String): PostgrestRestException {
+        val client = HttpClient(MockEngine { respond("", status) })
+        return try {
+            PostgrestRestException("server detail", null, null, code, client.get("https://example.invalid"))
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun unauthorizedWriteDoesNotEndSessionOrLoseLastConfirmedQuantity() = runTest {
+        val backing = FakeInventoryRepository()
+        val unauthorized = failure(HttpStatusCode.Unauthorized, "PGRST301")
+        var reject = false
+        val repo = object : InventoryRepository by backing {
+            override suspend fun upsertVoucherItem(
+                voucherId: String, itemId: String, qtyBase: Double, note: String?,
+            ): Result<ShiftVoucherItem> = if (reject) Result.failure(unauthorized)
+                else backing.upsertVoucherItem(voucherId, itemId, qtyBase, note)
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = vm.uiState.value.catalog.first()
+        vm.addCustomQuantityToVoucher(item, "۴")
+        advanceUntilIdle()
+        val before = vm.uiState.value
+        reject = true
+        var saved = true
+        vm.setVoucherItemQuantity(item, "۷") { saved = it }
+        advanceUntilIdle()
+        assertFalse(saved)
+        assertEquals(before.auth, vm.uiState.value.auth)
+        assertEquals(before.shiftVoucher.voucher, vm.uiState.value.shiftVoucher.voucher)
+        assertEquals(4.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+        assertTrue(assertNotNull(vm.uiState.value.errorMessage).contains("نشست"))
+        reject = false
+        vm.setVoucherItemQuantity(item, "۷") { saved = it }
+        advanceUntilIdle()
+        assertTrue(saved)
+        assertEquals(7.0, vm.uiState.value.shiftVoucher.items.single().qtyBase)
+    }
+
     @Test
     fun postgrestErrorsAreNotConnectivityFailures() = runTest {
-        suspend fun failure(status: HttpStatusCode, code: String): PostgrestRestException {
-            val client = HttpClient(MockEngine { respond("", status) })
-            return try {
-                PostgrestRestException("server detail", null, null, code, client.get("https://example.invalid"))
-            } finally {
-                client.close()
-            }
-        }
         val missing = failure(HttpStatusCode.NotFound, "PGRST205")
         assertEquals("SCHEMA HTTP=404 code=PGRST205", missing.voucherDiagnostic())
         val repo = object : InventoryRepository by FakeInventoryRepository.createDemo(UserRole.STAFF) {
@@ -998,6 +1208,63 @@ class PilotViewModelTest {
     }
 
     @Test
+    fun delayedFinalizedVoucherAppearsOnceAboveStandaloneAuditRows() = runTest {
+        val branch = FakeInventoryRepository.DEFAULT_BRANCH_ID
+        val catalog = (1..41).map { CatalogItem("i$it", "کالا $it", "گروه", "عدد") }
+        val repo = FakeInventoryRepository(
+            seedItems = catalog,
+            initialUser = FakeInventoryRepository.DEFAULT_STAFF.copy(fullName = "شایان جهانمنش"),
+            nowIso = { "2026-12-27T21:00:00Z" }, // Already 7 Dey in Tehran.
+        )
+        val voucher = repo.getOrCreateOpenShiftVoucher(branch, "2026-12-27", ShiftSlot.NIGHT).getOrThrow()
+        catalog.forEach { repo.upsertVoucherItem(voucher.id, it.id, 2.0).getOrThrow() }
+        assertTrue(repo.shiftLists(branch).getOrThrow().isEmpty())
+        repo.finalizeShiftVoucher(voucher.id).getOrThrow()
+        val lists = repo.shiftLists(branch).getOrThrow()
+        val card = assertIs<ShiftFeedEntry.Shift>(buildShiftFeedTimeline(lists).single()).list
+        assertEquals(ShiftSlot.NIGHT, card.slot)
+        assertEquals("2026-12-27", card.date)
+        assertTrue(card.hasDelayedEntry)
+        assertEquals("شایان جهانمنش", card.supervisorName)
+        assertEquals(41, card.itemCount)
+        val items = repo.shiftItems(card).getOrThrow()
+        assertEquals(41, items.size)
+        assertEquals(82.0, items.sumOf { it.quantity })
+        assertEquals(41, buildShiftCsv(card, items).lines().count { it.contains("۱۴۰۵/۱۰/۰۶") })
+        val movements = repo.getMovementHistory().getOrThrow()
+        val audit = StockMovementRecord("audit", "i1", deltaBase = 1.0, movementType = MovementType.AUDIT, reportedBy = "mgr")
+        assertEquals(listOf(HistoryFeedEntry.SingleMovement(audit)), groupMovementsForHistory(movements + audit, lists))
+    }
+
+    @Test
+    fun voucherMergesWithSameShiftDispatchWithoutChangingPreviousDelayedCard() = runTest {
+        val branch = FakeInventoryRepository.DEFAULT_BRANCH_ID
+        val item = FakeInventoryRepository.defaultCatalog().first()
+        val repo = FakeInventoryRepository(nowIso = { "2026-12-27T16:00:00Z" })
+        val date = "2026-12-27"
+        val slot = ShiftSlot.NIGHT
+        for (day in listOf("2026-12-26", date)) {
+            repo.submitShiftDispatch(
+                slot.label, null, listOf(DispatchDraftLine(item.id, item.name, item.baseUnit, 3.0, "۳")),
+                ActiveShiftContext(branch, day, slot, null, "سرشیفت", isDelayed = day != date),
+            ).getOrThrow()
+        }
+        val voucher = repo.getOrCreateOpenShiftVoucher(branch, date, slot).getOrThrow()
+        repo.upsertVoucherItem(voucher.id, item.id, 2.0).getOrThrow()
+        repo.finalizeShiftVoucher(voucher.id).getOrThrow()
+
+        val cards = buildShiftFeedTimeline(repo.shiftLists(branch).getOrThrow())
+            .filterIsInstance<ShiftFeedEntry.Shift>().map { it.list }
+        assertEquals(listOf(date, "2026-12-26"), cards.map { it.date })
+        assertTrue(cards.last().hasDelayedEntry)
+        assertFalse(cards.first().hasDelayedEntry)
+        assertEquals(2, cards.first().submissions)
+        assertEquals(1, cards.first().itemCount)
+        assertEquals(5.0, repo.shiftItems(cards.first()).getOrThrow().single().quantity)
+        assertEquals(5.0, repo.shiftItemsInRange(branch, date, date).getOrThrow().single().quantity)
+    }
+
+    @Test
     fun finalizedVoucherHistoryShowsMorningOfSixDeyForOneOrMoreLines() = runTest {
         val repo = ControlledVouchers()
         val vm = PilotViewModel(repo, this)
@@ -1022,6 +1289,7 @@ class PilotViewModelTest {
             )
             assertEquals(size, entry.totalLines)
             assertEquals("حواله خروج • شیفت صبح", entry.title)
+            assertEquals("انباردار شیفت", entry.reporterName)
             assertEquals("۱۴۰۲/۱۰/۰۶", entry.shiftDate)
             assertEquals(finalized.finalizedAtIso, entry.sortTimestampIso)
         }
@@ -1039,6 +1307,9 @@ class PilotViewModelTest {
         )
         val entry = assertIs<HistoryFeedEntry.ConsolidatedVoucher>(groupMovementsForHistory(listOf(row)).single())
         assertEquals("حواله خروج • شیفت شب", entry.title)
+        assertEquals("نامشخص", entry.reporterName)
+        val named = entry.copy(lines = listOf(row.copy(reportedByName = "شایان جهانمنش")))
+        assertEquals("شایان جهانمنش", named.reporterName)
         assertEquals("۱۴۰۲/۱۰/۰۶", entry.shiftDate)
         val missing = entry.copy(lines = listOf(row.copy(voucherShift = null)))
         assertEquals("حواله تجمیعی", missing.title)

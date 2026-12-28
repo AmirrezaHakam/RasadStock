@@ -7,7 +7,7 @@ import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.ResponseException
 import kotlinx.serialization.SerializationException
 
-internal enum class RemoteFailure { SCHEMA, PERMISSION, TRANSPORT, RESPONSE, SERIALIZATION }
+internal enum class RemoteFailure { SCHEMA, UNAUTHORIZED, PERMISSION, TRANSPORT, RESPONSE, SERIALIZATION }
 
 private val Throwable.httpStatus: Int?
     get() = when (this) {
@@ -20,6 +20,7 @@ internal fun Throwable.remoteFailure(): RemoteFailure? {
     if (this is SerializationException) return RemoteFailure.SERIALIZATION
     if (this is HttpRequestException || this is HttpRequestTimeoutException) return RemoteFailure.TRANSPORT
     val status = httpStatus ?: return null
+    if (status == 401) return RemoteFailure.UNAUTHORIZED
     return when ((this as? PostgrestRestException)?.code) {
         "PGRST205", "PGRST204", "PGRST202", "42P01", "42703" -> RemoteFailure.SCHEMA
         "42501" -> RemoteFailure.PERMISSION

@@ -58,6 +58,7 @@ data class StockMovementRecord(
     @SerialName("created_at") val createdAtIso: String? = null,
     @SerialName("branch_id") val branchId: String? = null,
     @SerialName("shift_vouchers") val voucherShift: VoucherShift? = null,
+    @SerialName("reported_by_name") val reportedByName: String = "",
 )
 
 @Serializable

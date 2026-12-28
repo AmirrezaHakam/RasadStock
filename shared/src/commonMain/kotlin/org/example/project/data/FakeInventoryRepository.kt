@@ -9,6 +9,9 @@ import org.example.project.domain.util.sortedPresets
 import org.example.project.domain.util.validateUnitPresetValues
 
 import org.example.project.domain.util.localShiftTime
+import org.example.project.domain.util.FinalizedShift
+import org.example.project.domain.util.mergeShiftLists
+import org.example.project.domain.util.shiftTotals
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 import kotlin.math.abs
@@ -81,9 +84,25 @@ class FakeInventoryRepository(
                 lines.sumOf { -it.deltaBase })
         }.sortedBy { it.name }
 
+    private fun finalizedShifts(branch: String): List<FinalizedShift> {
+        val catalog = items.filter { it.branchId == branch }.associateBy { it.id }
+        val reporters = movements.filter { it.branchId == branch && it.batchId != null }
+            .associate { it.batchId to it.reportedByName }
+        return shiftVouchers.filter { it.branchId == branch && it.status == ShiftVoucherStatus.FINALIZED }.map { voucher ->
+            FinalizedShift(
+                voucher.id, voucher.shiftDateIso, voucher.shiftType, checkNotNull(voucher.finalizedAtIso),
+                reporters[voucher.id].orEmpty(),
+                voucher.items.map { line ->
+                    val item = catalog.getValue(line.itemId)
+                    ShiftItem(item.id, item.name, item.baseUnit, line.qtyBase)
+                },
+            )
+        }
+    }
+
     override suspend fun shiftLists(branch: String) = runCatching {
         require(branch == requireBranchId())
-        dispatches.filter { it.branchId == branch }.groupBy { it.date() to it.slot() }.map { (key, records) ->
+        val legacy = dispatches.filter { it.branchId == branch }.groupBy { it.date() to it.slot() }.map { (key, records) ->
             val latest = records.maxBy { it.submittedAtIso.orEmpty() }
             val latestNamed = records.asReversed()
                 .filter { !it.context?.supervisorName.isNullOrBlank() }
@@ -93,12 +112,15 @@ class FakeInventoryRepository(
                 latest.submittedAtIso.orEmpty(), records.size, totals.size, totals.sumOf { it.quantity },
                 hasDelayedEntry = records.any { it.isDelayed },
             )
-        }.sortedByDescending { it.lastUpdated }
+        }
+        mergeShiftLists(branch, legacy, finalizedShifts(branch)) { shiftItems(it).getOrThrow() }
     }
 
     override suspend fun shiftItems(list: ShiftList) = runCatching {
         require(list.branchId == requireBranchId())
-        summedItems(dispatches.filter { it.branchId == list.branchId && it.date() == list.date && it.slot() == list.slot })
+        list.consolidatedItems ?: summedItems(
+            dispatches.filter { it.branchId == list.branchId && it.date() == list.date && it.slot() == list.slot }
+        )
     }
 
     override suspend fun shiftItemsInRange(
@@ -107,11 +129,13 @@ class FakeInventoryRepository(
         toDateIso: String,
     ): Result<List<ShiftItem>> = runCatching {
         require(branch == requireBranchId())
-        summedItems(
+        val legacy = summedItems(
             dispatches.filter {
                 it.branchId == branch && it.date() in fromDateIso..toDateIso
             },
         )
+        val voucherItems = finalizedShifts(branch).filter { it.date in fromDateIso..toDateIso }.flatMap { it.items }
+        (legacy + voucherItems).shiftTotals()
     }
 
     private val movements = mutableListOf<StockMovementRecord>()
@@ -755,6 +779,7 @@ class FakeInventoryRepository(
                 dispatchId = null,
                 batchId = voucher.id,
                 voucherShift = VoucherShift(voucher.shiftDateIso, voucher.shiftType),
+                reportedByName = session.profile.fullName,
                 deltaBase = -line.qtyBase,
                 movementType = MovementType.DISPATCH,
                 reportedBy = session.profile.id,
