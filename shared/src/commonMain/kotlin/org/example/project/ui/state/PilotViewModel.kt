@@ -32,12 +32,16 @@ import org.example.project.domain.model.ReorderSummaryItem
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UnitPreset
 import org.example.project.domain.model.UserSession
+import org.example.project.domain.util.UnitPresetValidationResult
+import org.example.project.domain.util.formatConversionQuantity
 import org.example.project.domain.util.formatQuantity
 import org.example.project.domain.util.normalizeSearchText
 import org.example.project.domain.util.parseCatalogImport
 import org.example.project.domain.util.parseNonNegativeNumber
 import org.example.project.domain.util.parsePositiveNumber
+import org.example.project.domain.util.sortedPresets
 import org.example.project.domain.util.toPersianDigits
+import org.example.project.domain.util.validateUnitPresetInput
 
 private const val NETWORK_ERROR_MESSAGE = "ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید."
 private const val SESSION_EXPIRED_MESSAGE = "نشست کاربری شما منقضی شد. لطفاً دوباره وارد شوید."
@@ -1084,23 +1088,69 @@ class PilotViewModel(
         it.copy(presetMultiplier = value, presetError = null)
     }
 
-    fun addCatalogPreset() {
-        val editor = _uiState.value.admin.editor ?: return
-        val label = editor.presetLabel.trim()
-        val multiplier = parsePositiveNumber(editor.presetMultiplier)
-        if (label.isBlank() || multiplier == null) {
-            updateCatalogEditor { it.copy(presetError = "نام پریست و ضریب بیشتر از صفر را وارد کنید.") }
-            return
-        }
-        changeCatalogPresets(editor, clearFields = true) { itemId ->
-            repository.addUnitPreset(itemId, label, multiplier).map { editor.presets + it }
+    fun beginEditCatalogPreset(preset: UnitPreset) {
+        updateCatalogEditor { editor ->
+            if (editor.isBusy) return@updateCatalogEditor editor
+            editor.copy(
+                editingPresetId = preset.id,
+                presetLabel = preset.label,
+                presetMultiplier = formatConversionQuantity(preset.multiplierToBase),
+                presetError = null,
+            )
         }
     }
 
+    fun cancelEditCatalogPreset() {
+        updateCatalogEditor { editor ->
+            if (editor.isBusy) return@updateCatalogEditor editor
+            editor.copy(
+                editingPresetId = null,
+                presetLabel = "",
+                presetMultiplier = "",
+                presetError = null,
+            )
+        }
+    }
+
+    fun saveCatalogPreset() {
+        val editor = _uiState.value.admin.editor ?: return
+        if (editor.isBusy) return
+        val editingId = editor.editingPresetId
+        val validated = when (
+            val validation = validateUnitPresetInput(
+                rawLabel = editor.presetLabel,
+                rawMultiplier = editor.presetMultiplier,
+                existingPresets = editor.presets,
+                excludePresetId = editingId,
+            )
+        ) {
+            is UnitPresetValidationResult.Invalid -> {
+                updateCatalogEditor { it.copy(presetError = validation.message) }
+                return
+            }
+            is UnitPresetValidationResult.Valid -> validation.input
+        }
+        changeCatalogPresets(editor, clearFields = true) { itemId ->
+            if (editingId == null) {
+                repository.addUnitPreset(itemId, validated.label, validated.multiplierToBase)
+                    .map { added -> (editor.presets + added).sortedPresets() }
+            } else {
+                repository.updateUnitPreset(itemId, editingId, validated.label, validated.multiplierToBase)
+                    .map { updated ->
+                        editor.presets.map { if (it.id == editingId) updated else it }.sortedPresets()
+                    }
+            }
+        }
+    }
+
+    fun addCatalogPreset() = saveCatalogPreset()
+
     fun deleteCatalogPreset(presetId: String) {
         val editor = _uiState.value.admin.editor ?: return
-        changeCatalogPresets(editor, clearFields = false) { itemId ->
-            repository.deleteUnitPreset(itemId, presetId).map { editor.presets.filterNot { it.id == presetId } }
+        val deletingActiveEdit = editor.editingPresetId == presetId
+        changeCatalogPresets(editor, clearFields = deletingActiveEdit) { itemId ->
+            repository.deleteUnitPreset(itemId, presetId)
+                .map { editor.presets.filterNot { it.id == presetId }.sortedPresets() }
         }
     }
 
@@ -1117,11 +1167,15 @@ class PilotViewModel(
             _uiState.update { state ->
                 val current = state.admin.editor
                 if (current?.itemId != itemId || !current.isChangingPresets) return@update state
-                val presets = result.getOrElse {
-                    return@update state.copy(admin = state.admin.copy(editor = current.copy(
-                        isChangingPresets = false,
-                        presetError = "ذخیره تغییرات پریست ناموفق بود.",
-                    )))
+                val presets = result.getOrElse { error ->
+                    return@update state.copy(
+                        admin = state.admin.copy(
+                            editor = current.copy(
+                                isChangingPresets = false,
+                                presetError = error.userMessage("ذخیره تغییرات پریست ناموفق بود."),
+                            ),
+                        ),
+                    )
                 }
                 state.copy(
                     catalog = state.catalog.map { if (it.id == itemId) it.copy(presets = presets) else it },
@@ -1130,6 +1184,7 @@ class PilotViewModel(
                         editor = current.copy(
                             presets = presets,
                             isChangingPresets = false,
+                            editingPresetId = if (clearFields) null else current.editingPresetId,
                             presetLabel = if (clearFields) "" else current.presetLabel,
                             presetMultiplier = if (clearFields) "" else current.presetMultiplier,
                         ),

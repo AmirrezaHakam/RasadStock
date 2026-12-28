@@ -55,9 +55,13 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import org.example.project.domain.model.CatalogItem
+import org.example.project.domain.util.UnitPresetValidationResult
+import org.example.project.domain.util.formatConversionQuantity
 import org.example.project.domain.util.formatQuantity
-import org.example.project.domain.util.parsePositiveNumber
+import org.example.project.domain.util.presetDefinitionPreviewText
+import org.example.project.domain.util.sortedPresets
 import org.example.project.domain.util.toPersianDigits
+import org.example.project.domain.util.validateUnitPresetInput
 import org.example.project.platform.pickTextFile
 import org.example.project.theme.AppThemeTokens
 import org.example.project.ui.components.AppIcons
@@ -630,7 +634,11 @@ private fun AdminItemRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = item.category,
+                text = if (item.presets.isEmpty()) {
+                    item.category
+                } else {
+                    "${item.category} • ${toPersianDigits(item.presets.size.toString())} پریست"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -745,7 +753,15 @@ private fun AdminItemCard(
                     color = colors.onSurfaceVariant,
                 )
                 Text(
-                    text = "حداقل موجودی: ${toPersianDigits(formatQuantity(item.safetyStockBase))}",
+                    text = buildString {
+                        append("حداقل موجودی: ")
+                        append(toPersianDigits(formatQuantity(item.safetyStockBase)))
+                        if (item.presets.isNotEmpty()) {
+                            append(" • ")
+                            append(toPersianDigits(item.presets.size.toString()))
+                            append(" پریست")
+                        }
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
                 )
@@ -819,53 +835,101 @@ private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInvent
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
     val status = AppThemeTokens.statusColors
-    HorizontalDivider(color = surfaces.outline)
-    Text(
-        text = "واحدهای شمارش سریع (پریست)",
-        style = MaterialTheme.typography.labelLarge,
-        color = colors.onSurface,
+    val orderedPresets = editor.presets.sortedPresets()
+    val isEditingPreset = editor.editingPresetId != null
+    val baseUnit = editor.unit.trim().ifBlank { "واحد پایه" }
+    val hasTypedInput = editor.presetLabel.isNotBlank() || editor.presetMultiplier.isNotBlank()
+    val liveValidation = if (hasTypedInput) {
+        validateUnitPresetInput(
+            rawLabel = editor.presetLabel,
+            rawMultiplier = editor.presetMultiplier,
+            existingPresets = orderedPresets,
+            excludePresetId = editor.editingPresetId,
+        )
+    } else {
+        null
+    }
+    val inlineValidationError = (liveValidation as? UnitPresetValidationResult.Invalid)?.message
+    val canSubmitPreset = !editor.isBusy && liveValidation is UnitPresetValidationResult.Valid
+    val livePreview = presetDefinitionPreviewText(
+        rawLabel = editor.presetLabel,
+        rawMultiplier = editor.presetMultiplier,
+        baseUnit = baseUnit,
     )
-    if (editor.presets.isEmpty()) {
+
+    HorizontalDivider(color = surfaces.outline)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "واحدهای شمارش سریع (پریست)",
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        if (isEditingPreset) {
+            Text(
+                text = "در حال ویرایش",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.primary,
+            )
+        }
+    }
+
+    if (orderedPresets.isEmpty()) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
             color = surfaces.tile,
-            border = BorderStroke(1.dp, surfaces.outline),
         ) {
             Text(
-                text = "هنوز پریستی برای این کالا ثبت نشده است.",
+                text = "هنوز پریستی برای این کالا ثبت نشده است. با فرم زیر اولین پریست را بسازید.",
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             )
         }
     } else {
-        editor.presets.forEach { preset ->
+        orderedPresets.forEach { preset ->
+            val isSelectedForEdit = editor.editingPresetId == preset.id
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 color = surfaces.tile,
-                border = BorderStroke(1.dp, surfaces.outline),
+                border = if (isSelectedForEdit) BorderStroke(1.dp, colors.primary) else null,
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = preset.label,
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = toPersianDigits(formatQuantity(preset.multiplierToBase)) + " در واحد پایه",
+                            text = "هر ۱ ${preset.label} = ${toPersianDigits(formatConversionQuantity(preset.multiplierToBase))} $baseUnit",
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    TextButton(
+                        onClick = { actions.onBeginEditPreset(preset) },
+                        enabled = !editor.isBusy,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) { Text("ویرایش", style = MaterialTheme.typography.labelSmall) }
                     TextButton(
                         onClick = { actions.onDeletePreset(preset.id) },
                         enabled = !editor.isBusy,
@@ -878,6 +942,7 @@ private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInvent
             }
         }
     }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -886,6 +951,7 @@ private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInvent
             value = editor.presetLabel,
             onValueChange = actions.onPresetLabelChange,
             label = { Text("نام پریست") },
+            placeholder = { Text("مثلاً کارتن یا بسته") },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             colors = rasadFieldColors(),
@@ -898,6 +964,13 @@ private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInvent
                 value = editor.presetMultiplier,
                 onValueChange = actions.onPresetMultiplierChange,
                 label = { Text("ضریب تبدیل") },
+                suffix = {
+                    Text(
+                        text = baseUnit,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
@@ -907,40 +980,141 @@ private fun CatalogPresetEditor(editor: CatalogEditorState, actions: AdminInvent
             )
         }
     }
-    editor.presetError?.let {
-        Text(it, style = MaterialTheme.typography.labelSmall, color = colors.error)
+
+    if (livePreview != null) {
+        Text(
+            text = livePreview,
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.primary,
+        )
     }
-    OutlinedButton(
-        onClick = actions.onAddPreset,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, surfaces.outline),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = surfaces.cardPure,
-            contentColor = colors.onSurface,
-        ),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-        enabled = !editor.isBusy && editor.presetLabel.isNotBlank() &&
-            parsePositiveNumber(editor.presetMultiplier) != null,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp),
-    ) {
-        if (editor.isChangingPresets) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-                color = colors.primary,
-            )
-            Spacer(Modifier.width(8.dp))
-        } else {
-            Icon(
-                imageVector = AppIcons.Add,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
+
+    val serverError = editor.presetError
+    if (serverError != null) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = status.criticalContainer,
+            contentColor = status.criticalContent,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = AppIcons.Warning,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = serverError,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
-        Text("افزودن پریست", style = MaterialTheme.typography.labelMedium)
+    } else if (inlineValidationError != null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = AppIcons.Warning,
+                contentDescription = null,
+                tint = colors.error,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = inlineValidationError,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.error,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+
+    if (isEditingPreset) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = actions.onCancelEditPreset,
+                enabled = !editor.isBusy,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, surfaces.outline),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = surfaces.tile,
+                    contentColor = colors.onSurface,
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp),
+            ) {
+                Text("انصراف ویرایش", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = actions.onSavePreset,
+                enabled = canSubmitPreset,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, if (canSubmitPreset) colors.primary else surfaces.outline),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = surfaces.cardPure,
+                    contentColor = colors.primary,
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp),
+            ) {
+                if (editor.isChangingPresets) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.primary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text("ذخیره تغییرات", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+        }
+    } else {
+        OutlinedButton(
+            onClick = actions.onSavePreset,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, surfaces.outline),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = surfaces.cardPure,
+                contentColor = colors.onSurface,
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            enabled = canSubmitPreset,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp),
+        ) {
+            if (editor.isChangingPresets) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = colors.primary,
+                )
+                Spacer(Modifier.width(8.dp))
+            } else {
+                Icon(
+                    imageVector = AppIcons.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text("افزودن پریست", style = MaterialTheme.typography.labelMedium)
+        }
     }
 }
 
@@ -1137,7 +1311,15 @@ private fun CatalogEditorDialog(
                         }
                     }
                 }
-                if (editor.isEditing) CatalogPresetEditor(editor, actions)
+                if (editor.isEditing) {
+                    CatalogPresetEditor(editor, actions)
+                } else {
+                    Text(
+                        text = "پس از ذخیره کالا می‌توانید واحدهای شمارش سریع (پریست) تعریف کنید.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

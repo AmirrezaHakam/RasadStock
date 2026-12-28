@@ -4,6 +4,8 @@ package org.example.project.data
 
 import org.example.project.domain.model.*
 import org.example.project.domain.util.StockAdjustment
+import org.example.project.domain.util.UnitPresetValidationResult
+import org.example.project.domain.util.validateUnitPresetValues
 
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
@@ -133,18 +135,66 @@ class SupabaseInventoryRepository(
         multiplierToBase: Double,
     ): Result<UnitPreset> = runCatching {
         requirePresetItem(itemId)
-        require(label.isNotBlank()) { "نام پریست را وارد کنید." }
-        require(multiplierToBase.isFinite() && multiplierToBase > 0) { "ضریب تبدیل باید بیشتر از صفر باشد." }
         val existing = loadPresets(listOf(itemId))[itemId].orEmpty()
+        val validated = when (
+            val result = validateUnitPresetValues(
+                rawLabel = label,
+                multiplierToBase = multiplierToBase,
+                existingPresets = existing,
+            )
+        ) {
+            is UnitPresetValidationResult.Valid -> result.input
+            is UnitPresetValidationResult.Invalid -> throw IllegalArgumentException(result.message)
+        }
         val preset = UnitPreset(
             id = Uuid.random().toString(),
             itemId = itemId,
-            label = label.trim(),
-            multiplierToBase = multiplierToBase,
-            sortOrder = (existing.maxOfOrNull { it.sortOrder } ?: 0) + 1,
+            label = validated.label,
+            multiplierToBase = validated.multiplierToBase,
+            sortOrder = validated.sortOrder,
         )
         client.from(TABLE_ITEM_UNIT_PRESETS).insert(preset)
         preset
+    }
+
+    override suspend fun updateUnitPreset(
+        itemId: String,
+        presetId: String,
+        label: String,
+        multiplierToBase: Double,
+        sortOrder: Int?,
+    ): Result<UnitPreset> = runCatching {
+        requirePresetItem(itemId)
+        val existing = loadPresets(listOf(itemId))[itemId].orEmpty()
+        val target = existing.firstOrNull { it.id == presetId }
+            ?: throw IllegalArgumentException("پریست مورد نظر پیدا نشد.")
+        val validated = when (
+            val result = validateUnitPresetValues(
+                rawLabel = label,
+                multiplierToBase = multiplierToBase,
+                existingPresets = existing,
+                excludePresetId = presetId,
+                sortOrder = sortOrder,
+            )
+        ) {
+            is UnitPresetValidationResult.Valid -> result.input
+            is UnitPresetValidationResult.Invalid -> throw IllegalArgumentException(result.message)
+        }
+        client.from(TABLE_ITEM_UNIT_PRESETS).update({
+            set("label", validated.label)
+            set("multiplier_to_base", validated.multiplierToBase)
+            set("sort_order", validated.sortOrder)
+        }) {
+            filter {
+                eq("item_id", itemId)
+                eq("id", presetId)
+            }
+        }
+        target.copy(
+            label = validated.label,
+            multiplierToBase = validated.multiplierToBase,
+            sortOrder = validated.sortOrder,
+        )
     }
 
     override suspend fun deleteUnitPreset(itemId: String, presetId: String): Result<Unit> = runCatching {

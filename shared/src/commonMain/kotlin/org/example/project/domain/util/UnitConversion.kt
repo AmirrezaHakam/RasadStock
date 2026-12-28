@@ -64,3 +64,108 @@ fun conversionPreviewText(
         "هر ۱ ${selectedPreset.label} = ${toPersianDigits(formatConversionQuantity(selectedPreset.multiplierToBase))} $baseUnit"
     }
 }
+
+const val MAX_UNIT_PRESET_LABEL_LENGTH = 60
+
+data class ValidatedUnitPresetInput(
+    val label: String,
+    val multiplierToBase: Double,
+    val sortOrder: Int,
+)
+
+sealed interface UnitPresetValidationResult {
+    data class Valid(val input: ValidatedUnitPresetInput) : UnitPresetValidationResult
+    data class Invalid(val message: String) : UnitPresetValidationResult
+}
+
+/**
+ * Validates raw form text for creating or updating a [UnitPreset] on an item.
+ */
+fun validateUnitPresetInput(
+    rawLabel: String,
+    rawMultiplier: String,
+    existingPresets: List<UnitPreset>,
+    excludePresetId: String? = null,
+    sortOrder: Int? = null,
+): UnitPresetValidationResult {
+    val label = rawLabel.trim()
+    if (label.isEmpty()) {
+        return UnitPresetValidationResult.Invalid("نام پریست را وارد کنید.")
+    }
+    if (label.length > MAX_UNIT_PRESET_LABEL_LENGTH) {
+        return UnitPresetValidationResult.Invalid(
+            "نام پریست نباید بیشتر از ${toPersianDigits(MAX_UNIT_PRESET_LABEL_LENGTH.toString())} کاراکتر باشد.",
+        )
+    }
+    val multiplier = parsePositiveNumber(rawMultiplier)
+        ?: return UnitPresetValidationResult.Invalid("ضریب تبدیل باید عددی بیشتر از صفر باشد.")
+    return validateUnitPresetValues(
+        rawLabel = label,
+        multiplierToBase = multiplier,
+        existingPresets = existingPresets,
+        excludePresetId = excludePresetId,
+        sortOrder = sortOrder,
+    )
+}
+
+/**
+ * Validates parsed preset values for repository-level writes.
+ */
+fun validateUnitPresetValues(
+    rawLabel: String,
+    multiplierToBase: Double,
+    existingPresets: List<UnitPreset>,
+    excludePresetId: String? = null,
+    sortOrder: Int? = null,
+): UnitPresetValidationResult {
+    val label = rawLabel.trim()
+    if (label.isEmpty()) {
+        return UnitPresetValidationResult.Invalid("نام پریست را وارد کنید.")
+    }
+    if (label.length > MAX_UNIT_PRESET_LABEL_LENGTH) {
+        return UnitPresetValidationResult.Invalid(
+            "نام پریست نباید بیشتر از ${toPersianDigits(MAX_UNIT_PRESET_LABEL_LENGTH.toString())} کاراکتر باشد.",
+        )
+    }
+    if (!multiplierToBase.isFinite() || multiplierToBase <= 0.0) {
+        return UnitPresetValidationResult.Invalid("ضریب تبدیل باید بیشتر از صفر باشد.")
+    }
+    if (sortOrder != null && sortOrder < 0) {
+        return UnitPresetValidationResult.Invalid("ترتیب نمایش نمی‌تواند منفی باشد.")
+    }
+    val normalized = normalizeSearchText(label)
+    val isDuplicate = existingPresets.any { preset ->
+        preset.id != excludePresetId && normalizeSearchText(preset.label) == normalized
+    }
+    if (isDuplicate) {
+        return UnitPresetValidationResult.Invalid("پریست با نام «$label» قبلاً برای این کالا ثبت شده است.")
+    }
+    val resolvedSortOrder = sortOrder ?: if (excludePresetId != null) {
+        existingPresets.firstOrNull { it.id == excludePresetId }?.sortOrder ?: 0
+    } else {
+        (existingPresets.maxOfOrNull { it.sortOrder } ?: 0) + 1
+    }
+    return UnitPresetValidationResult.Valid(
+        ValidatedUnitPresetInput(
+            label = label,
+            multiplierToBase = multiplierToBase,
+            sortOrder = resolvedSortOrder,
+        ),
+    )
+}
+
+/**
+ * Builds the live preview string shown in the Manager preset editor:
+ * `"هر ۱ <label> = <multiplier> <baseUnit>"`, or `null` when input is incomplete/invalid.
+ */
+fun presetDefinitionPreviewText(
+    rawLabel: String,
+    rawMultiplier: String,
+    baseUnit: String,
+): String? {
+    val label = rawLabel.trim()
+    val unit = baseUnit.trim()
+    val multiplier = parsePositiveNumber(rawMultiplier)
+    if (label.isEmpty() || unit.isEmpty() || multiplier == null) return null
+    return "هر ۱ $label = ${toPersianDigits(formatConversionQuantity(multiplier))} $unit"
+}

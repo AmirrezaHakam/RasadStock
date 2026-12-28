@@ -2,6 +2,7 @@ package org.example.project.domain.util
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import org.example.project.domain.model.UnitPreset
 
@@ -74,5 +75,69 @@ class UnitConversionTest {
         assertEquals("0.21", formatConversionQuantity(0.21000000000000002))
         assertEquals("0.105", formatConversionQuantity(0.105))
         assertEquals("0.0025", formatConversionQuantity(0.0025))
+    }
+
+    @Test
+    fun validatesUnitPresetInputAndHandlesPersianDigitsAndDuplicates() {
+        val existing = listOf(packKgPreset, cartonKgPreset)
+
+        // Happy path with Persian digits and whitespace trimming
+        val added = assertIs<UnitPresetValidationResult.Valid>(
+            validateUnitPresetInput("  ۱ اسلیو  ", "۲۵٫۵", existing),
+        )
+        assertEquals("۱ اسلیو", added.input.label)
+        assertEquals(25.5, added.input.multiplierToBase)
+        assertEquals(2, added.input.sortOrder)
+
+        // Arabic digits accepted
+        val arabic = assertIs<UnitPresetValidationResult.Valid>(
+            validateUnitPresetInput("بسته بزرگ", "١٢", existing),
+        )
+        assertEquals(12.0, arabic.input.multiplierToBase)
+
+        // Blank and oversized labels rejected
+        assertIs<UnitPresetValidationResult.Invalid>(validateUnitPresetInput("   ", "10", existing))
+        assertIs<UnitPresetValidationResult.Invalid>(
+            validateUnitPresetInput("ا".repeat(MAX_UNIT_PRESET_LABEL_LENGTH + 1), "10", existing),
+        )
+
+        // Non-positive and non-numeric multipliers rejected
+        for (bad in listOf("", "0", "۰", "-5", "abc")) {
+            assertIs<UnitPresetValidationResult.Invalid>(validateUnitPresetInput("اسلیو", bad, existing))
+        }
+        for (bad in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            assertIs<UnitPresetValidationResult.Invalid>(validateUnitPresetValues("اسلیو", bad, existing))
+        }
+
+        // Duplicate label rejected on add (including Arabic ك vs Persian ک)
+        assertIs<UnitPresetValidationResult.Invalid>(validateUnitPresetInput("  کارتن ", "5", existing))
+        assertIs<UnitPresetValidationResult.Invalid>(validateUnitPresetInput("كارتن", "5", existing))
+
+        // Self-label allowed when editing same preset, preserving sortOrder
+        val editedSelf = assertIs<UnitPresetValidationResult.Valid>(
+            validateUnitPresetInput("کارتن", "1.4", existing, excludePresetId = cartonKgPreset.id),
+        )
+        assertEquals(1.4, editedSelf.input.multiplierToBase)
+        assertEquals(cartonKgPreset.sortOrder, editedSelf.input.sortOrder)
+
+        // Editing to another preset's label rejected
+        assertIs<UnitPresetValidationResult.Invalid>(
+            validateUnitPresetInput("بسته", "1.4", existing, excludePresetId = cartonKgPreset.id),
+        )
+
+        // Negative sortOrder rejected
+        assertIs<UnitPresetValidationResult.Invalid>(
+            validateUnitPresetInput("جدید", "2", existing, sortOrder = -1),
+        )
+    }
+
+    @Test
+    fun formatsPresetDefinitionPreviewForManagerEditor() {
+        assertEquals("هر ۱ کارتن = ۱۲ عدد", presetDefinitionPreviewText("  کارتن  ", "۱۲", "عدد"))
+        assertEquals("هر ۱ بسته = ۰.۲۵ کیلوگرم", presetDefinitionPreviewText("بسته", "۰٫۲۵", "کیلوگرم"))
+        assertNull(presetDefinitionPreviewText("  ", "12", "عدد"))
+        assertNull(presetDefinitionPreviewText("کارتن", "0", "عدد"))
+        assertNull(presetDefinitionPreviewText("کارتن", "abc", "عدد"))
+        assertNull(presetDefinitionPreviewText("کارتن", "12", " "))
     }
 }

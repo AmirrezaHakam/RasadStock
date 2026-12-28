@@ -108,6 +108,91 @@ class PilotViewModelTest {
     }
 
     @Test
+    fun catalogEditorEditsPresetRejectsDuplicatesAndClearsDeletedEditState() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val item = vm.uiState.value.admin.items.first { it.id == "item-milk" }
+        val first = item.presets.first()
+        val second = item.presets[1]
+
+        vm.beginEditCatalogItem(item)
+        vm.beginEditCatalogPreset(first)
+        val editingState = assertNotNull(vm.uiState.value.admin.editor)
+        assertEquals(first.id, editingState.editingPresetId)
+        assertEquals(first.label, editingState.presetLabel)
+        assertEquals("1000", editingState.presetMultiplier)
+
+        // Duplicate label rejected without mutating presets
+        vm.setPresetLabel(second.label)
+        vm.saveCatalogPreset()
+        advanceUntilIdle()
+        assertNotNull(assertNotNull(vm.uiState.value.admin.editor).presetError)
+        assertEquals(item.presets, assertNotNull(vm.uiState.value.admin.editor).presets)
+
+        // Valid edit with Persian digits updates editor, admin.items, and catalog
+        vm.setPresetLabel("  ۱ بطری جدید  ")
+        vm.setPresetMultiplier("۷۵۰")
+        vm.saveCatalogPreset()
+        advanceUntilIdle()
+
+        val afterEdit = assertNotNull(vm.uiState.value.admin.editor)
+        assertNull(afterEdit.editingPresetId)
+        assertEquals("", afterEdit.presetLabel)
+        assertEquals("", afterEdit.presetMultiplier)
+        assertNull(afterEdit.presetError)
+        val updated = afterEdit.presets.single { it.id == first.id }
+        assertEquals("۱ بطری جدید", updated.label)
+        assertEquals(750.0, updated.multiplierToBase)
+        assertEquals(first.sortOrder, updated.sortOrder)
+        assertEquals(updated, vm.uiState.value.catalog.single { it.id == item.id }.presets.single { it.id == first.id })
+
+        // Deleting the currently edited preset clears edit form state
+        vm.beginEditCatalogPreset(updated)
+        vm.deleteCatalogPreset(updated.id)
+        advanceUntilIdle()
+        val afterDelete = assertNotNull(vm.uiState.value.admin.editor)
+        assertNull(afterDelete.editingPresetId)
+        assertEquals("", afterDelete.presetLabel)
+        assertEquals("", afterDelete.presetMultiplier)
+        assertTrue(afterDelete.presets.none { it.id == updated.id })
+    }
+
+    @Test
+    fun catalogEditorPresetFailurePreservesDraftAndSurfacesMessage() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val failingRepo = object : InventoryRepository by repo {
+            override suspend fun updateUnitPreset(
+                itemId: String,
+                presetId: String,
+                label: String,
+                multiplierToBase: Double,
+                sortOrder: Int?,
+            ): Result<org.example.project.domain.model.UnitPreset> =
+                Result.failure(IllegalStateException("network timeout"))
+        }
+        val vm = PilotViewModel(failingRepo, this)
+        advanceUntilIdle()
+        val item = vm.uiState.value.admin.items.first { it.id == "item-milk" }
+        val first = item.presets.first()
+
+        vm.beginEditCatalogItem(item)
+        vm.beginEditCatalogPreset(first)
+        vm.setPresetLabel("بطری ویرایش‌شده")
+        vm.setPresetMultiplier("۹۰۰")
+        vm.saveCatalogPreset()
+        advanceUntilIdle()
+
+        val editor = assertNotNull(vm.uiState.value.admin.editor)
+        assertEquals(first.id, editor.editingPresetId)
+        assertEquals("بطری ویرایش‌شده", editor.presetLabel)
+        assertEquals("۹۰۰", editor.presetMultiplier)
+        assertEquals("ارتباط با سرور برقرار نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.", editor.presetError)
+        assertEquals(item.presets, editor.presets)
+        assertEquals(item.presets, vm.uiState.value.catalog.single { it.id == item.id }.presets)
+    }
+
+    @Test
     fun shiftOptionsOnlyAllowMorningAndNight() = runTest {
         val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_STAFF)
         val vm = PilotViewModel(repo, this)

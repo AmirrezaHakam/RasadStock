@@ -40,6 +40,14 @@ interface InventoryRepository {
 
     suspend fun addUnitPreset(itemId: String, label: String, multiplierToBase: Double): Result<UnitPreset>
 
+    suspend fun updateUnitPreset(
+        itemId: String,
+        presetId: String,
+        label: String,
+        multiplierToBase: Double,
+        sortOrder: Int? = null,
+    ): Result<UnitPreset>
+
     suspend fun deleteUnitPreset(itemId: String, presetId: String): Result<Unit>
 
     suspend fun saveCatalogItem(draft: CatalogItemDraft): Result<CatalogItem>

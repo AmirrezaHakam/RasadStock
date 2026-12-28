@@ -4,6 +4,9 @@ package org.example.project.data
 
 import org.example.project.domain.model.*
 import org.example.project.domain.util.StockAdjustment
+import org.example.project.domain.util.UnitPresetValidationResult
+import org.example.project.domain.util.sortedPresets
+import org.example.project.domain.util.validateUnitPresetValues
 
 import org.example.project.domain.util.localShiftTime
 import kotlin.time.Duration.Companion.days
@@ -294,24 +297,66 @@ class FakeInventoryRepository(
         multiplierToBase: Double,
     ): Result<UnitPreset> = runCatching {
         val index = requirePresetItemIndex(itemId)
-        require(label.isNotBlank()) { "نام پریست را وارد کنید." }
-        require(multiplierToBase.isFinite() && multiplierToBase > 0) { "ضریب تبدیل باید بیشتر از صفر باشد." }
         val item = items[index]
+        val validated = when (
+            val result = validateUnitPresetValues(
+                rawLabel = label,
+                multiplierToBase = multiplierToBase,
+                existingPresets = item.presets,
+            )
+        ) {
+            is UnitPresetValidationResult.Valid -> result.input
+            is UnitPresetValidationResult.Invalid -> throw IllegalArgumentException(result.message)
+        }
         val preset = UnitPreset(
             id = Uuid.random().toString(),
             itemId = itemId,
-            label = label.trim(),
-            multiplierToBase = multiplierToBase,
-            sortOrder = (item.presets.maxOfOrNull { it.sortOrder } ?: 0) + 1,
+            label = validated.label,
+            multiplierToBase = validated.multiplierToBase,
+            sortOrder = validated.sortOrder,
         )
-        items[index] = item.copy(presets = item.presets + preset)
+        items[index] = item.copy(presets = (item.presets + preset).sortedPresets())
         preset
+    }
+
+    override suspend fun updateUnitPreset(
+        itemId: String,
+        presetId: String,
+        label: String,
+        multiplierToBase: Double,
+        sortOrder: Int?,
+    ): Result<UnitPreset> = runCatching {
+        val index = requirePresetItemIndex(itemId)
+        val item = items[index]
+        val existing = item.presets.firstOrNull { it.id == presetId }
+            ?: throw IllegalArgumentException("پریست مورد نظر پیدا نشد.")
+        val validated = when (
+            val result = validateUnitPresetValues(
+                rawLabel = label,
+                multiplierToBase = multiplierToBase,
+                existingPresets = item.presets,
+                excludePresetId = presetId,
+                sortOrder = sortOrder,
+            )
+        ) {
+            is UnitPresetValidationResult.Valid -> result.input
+            is UnitPresetValidationResult.Invalid -> throw IllegalArgumentException(result.message)
+        }
+        val updated = existing.copy(
+            label = validated.label,
+            multiplierToBase = validated.multiplierToBase,
+            sortOrder = validated.sortOrder,
+        )
+        items[index] = item.copy(
+            presets = item.presets.map { if (it.id == presetId) updated else it }.sortedPresets(),
+        )
+        updated
     }
 
     override suspend fun deleteUnitPreset(itemId: String, presetId: String): Result<Unit> = runCatching {
         val index = requirePresetItemIndex(itemId)
         val item = items[index]
-        items[index] = item.copy(presets = item.presets.filterNot { it.id == presetId })
+        items[index] = item.copy(presets = item.presets.filterNot { it.id == presetId }.sortedPresets())
     }
 
     private suspend fun requirePresetItemIndex(itemId: String): Int {

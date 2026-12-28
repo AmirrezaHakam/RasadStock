@@ -99,6 +99,72 @@ class FakeInventoryRepositoryTest {
     }
 
     @Test
+    fun unitPresetUpdatePreservesSortOrderEnforcesDuplicatesAndLeavesLedgerUntouched() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val item = repo.getAdminCatalog().getOrThrow().first { it.id == "item-milk" }
+        val originalStock = repo.getReorderSummary().getOrThrow().first { it.itemId == item.id }.currentStock
+        val originalMovements = repo.getMovementHistory(limit = 200).getOrThrow()
+        val firstPreset = item.presets.first()
+        val secondPreset = item.presets[1]
+
+        // Duplicate label rejected on add (Persian/Arabic digit equivalence)
+        assertTrue(repo.addUnitPreset(item.id, "1 بطری (1 لیتر)", 1000.0).isFailure)
+
+        // Update label & multiplier preserves sortOrder when sortOrder is null
+        val updated = repo.updateUnitPreset(
+            itemId = item.id,
+            presetId = firstPreset.id,
+            label = "  بطری شیشه‌ای  ",
+            multiplierToBase = 750.0,
+        ).getOrThrow()
+        assertEquals("بطری شیشه‌ای", updated.label)
+        assertEquals(750.0, updated.multiplierToBase)
+        assertEquals(firstPreset.sortOrder, updated.sortOrder)
+
+        // Self-label update with new multiplier succeeds
+        val selfUpdated = repo.updateUnitPreset(
+            itemId = item.id,
+            presetId = firstPreset.id,
+            label = "بطری شیشه‌ای",
+            multiplierToBase = 800.0,
+        ).getOrThrow()
+        assertEquals(800.0, selfUpdated.multiplierToBase)
+
+        // Updating to another preset's label fails
+        assertTrue(
+            repo.updateUnitPreset(item.id, firstPreset.id, secondPreset.label, 800.0).isFailure,
+        )
+
+        // Unknown presetId fails
+        assertTrue(
+            repo.updateUnitPreset(item.id, "missing-preset", "جدید", 100.0).isFailure,
+        )
+
+        // Explicit sortOrder reorders presets
+        val reordered = repo.updateUnitPreset(
+            itemId = item.id,
+            presetId = secondPreset.id,
+            label = secondPreset.label,
+            multiplierToBase = secondPreset.multiplierToBase,
+            sortOrder = 0,
+        ).getOrThrow()
+        assertEquals(0, reordered.sortOrder)
+        val refreshedPresets = repo.getAdminCatalog().getOrThrow().single { it.id == item.id }.presets
+        assertEquals(secondPreset.id, refreshedPresets.first().id)
+
+        // Cross-branch & non-admin updates fail
+        repo.setActiveBranch(FakeInventoryRepository.SECOND_BRANCH_ID).getOrThrow()
+        assertTrue(repo.updateUnitPreset(item.id, firstPreset.id, "تغییر", 500.0).isFailure)
+        repo.signIn("supervisor@demo.local", "pass").getOrThrow()
+        assertTrue(repo.updateUnitPreset(item.id, firstPreset.id, "تغییر", 500.0).isFailure)
+
+        // Historical movements & stock remain untouched
+        repo.signIn("manager@demo.local", "pass").getOrThrow()
+        assertEquals(originalStock, repo.getReorderSummary().getOrThrow().first { it.itemId == item.id }.currentStock)
+        assertEquals(originalMovements, repo.getMovementHistory(limit = 200).getOrThrow())
+    }
+
+    @Test
     fun dispatchSubmissionCreatesImmutableNegativeMovementsAndLowersStock() = runTest {
         val repo = FakeInventoryRepository()
 
