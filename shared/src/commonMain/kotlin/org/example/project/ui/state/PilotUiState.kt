@@ -29,6 +29,7 @@ sealed interface AuthState {
     data object LoggedOut : AuthState
     data object Loading : AuthState
     data object SigningIn : AuthState
+    data object SigningOut : AuthState
     data class Authenticated(val session: UserSession) : AuthState {
         val profile: UserProfile get() = session.profile
     }
@@ -226,4 +227,7 @@ data class PilotUiState(
     val manager: ManagerDashboardState = ManagerDashboardState(),
     val admin: AdminInventoryState = AdminInventoryState(),
     val openInDispatchMode: Boolean = false,
+    internal val catalogGeneration: Long = 0,
+    internal val summaryGeneration: Long = 0,
+    internal val adminCatalogGeneration: Long = 0,
 )

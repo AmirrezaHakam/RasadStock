@@ -84,6 +84,22 @@ internal fun resolveEffectiveSupervisor(
     return lastContext?.let { it.supervisorId to it.supervisorName }
 }
 
+internal sealed interface SupervisorDirectoryState {
+    data object Loading : SupervisorDirectoryState
+    data object Failed : SupervisorDirectoryState
+    data class Ready(
+        val choices: List<ShiftSupervisor>,
+        val authenticated: Pair<String?, String>?,
+    ) : SupervisorDirectoryState
+}
+
+internal suspend fun loadSupervisorDirectory(
+    repository: InventoryRepository, branch: String, profileName: String,
+): SupervisorDirectoryState = repository.supervisors(branch).fold(
+    onSuccess = { SupervisorDirectoryState.Ready(it, resolveEffectiveSupervisor(profileName, it, null)) },
+    onFailure = { SupervisorDirectoryState.Failed },
+)
+
 @Composable
 internal fun ShiftWorkspace(
     session: UserSession, repository: InventoryRepository, vm: PilotViewModel,
@@ -141,21 +157,18 @@ internal fun ShiftWorkspace(
         }
         var slot by remember(current, period) { mutableStateOf(current?.shiftSlot ?: period) }
         var reload by remember { mutableIntStateOf(0) }
-        var choices by remember { mutableStateOf(emptyList<ShiftSupervisor>()) }
-        var loading by remember { mutableStateOf(true) }
-        var loadError by remember { mutableStateOf(false) }
-        LaunchedEffect(branch, reload) {
-            loading = true
-            val result = repository.supervisors(branch)
-            choices = result.getOrDefault(emptyList())
-            loadError = result.isFailure
-            loading = false
+        var directory by remember(branch, session.profile, reload) {
+            mutableStateOf<SupervisorDirectoryState>(SupervisorDirectoryState.Loading)
         }
-        val resolvedSupervisor = if (loading) null else resolveAuthenticatedSupervisor(session.profile.fullName, choices)
-        val resolvedRecord = resolvedSupervisor?.let { name -> choices.firstOrNull { it.fullName == name } }
-        val person = resolvedRecord ?: choices.firstOrNull { it.id == selected }
+        LaunchedEffect(branch, session.profile, reload) {
+            directory = loadSupervisorDirectory(repository, branch, session.profile.fullName)
+        }
+        val loaded = directory as? SupervisorDirectoryState.Ready
+        val effective = loaded?.authenticated
+        val resolvedSupervisor = effective?.second
+        val person = loaded?.choices?.firstOrNull { it.id == selected }
         val canConfirm = when {
-            loading -> false
+            loaded == null -> false
             resolvedSupervisor != null -> true
             substituteSelected -> customName.isNotBlank()
             else -> person != null
@@ -263,8 +276,10 @@ internal fun ShiftWorkspace(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 ShiftGateDateCard(now)
-                if (loading) {
+                if (directory == SupervisorDirectoryState.Loading) {
                     ShiftSkeleton()
+                } else if (loaded == null) {
+                    GateEmptyState(isError = true, onRetry = { reload++ })
                 } else if (resolvedSupervisor != null) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -315,13 +330,13 @@ internal fun ShiftWorkspace(
                             modifier = Modifier.selectableGroup(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            SupervisorGrid(choices, selected) { id ->
+                            SupervisorGrid(loaded.choices, selected) { id ->
                                 selected = id
                                 substituteSelected = false
                             }
-                            if (choices.isEmpty()) {
+                            if (loaded.choices.isEmpty()) {
                                 GateEmptyState(
-                                    isError = loadError,
+                                    isError = false,
                                     onRetry = { reload++ },
                                 )
                             }
@@ -380,10 +395,9 @@ internal fun ShiftWorkspace(
             }
             Button(
                 onClick = {
-                    val effective = resolveEffectiveSupervisor(session.profile.fullName, choices, null)
                     val supervisorId: String?
                     val name: String
-                    if (resolvedSupervisor != null && effective != null) {
+                    if (effective != null) {
                         supervisorId = effective.first
                         name = effective.second
                     } else if (substituteSelected) {

@@ -16,6 +16,7 @@ import org.example.project.domain.model.UserProfile
 import org.example.project.domain.model.UserSession
 
 internal class UncertainFinalization(cause: Throwable) : Exception("Voucher status requires reconciliation", cause)
+internal class LocalSignOutFailure(cause: Throwable) : Exception("Local session cleanup failed", cause)
 
 interface InventoryRepository {
 

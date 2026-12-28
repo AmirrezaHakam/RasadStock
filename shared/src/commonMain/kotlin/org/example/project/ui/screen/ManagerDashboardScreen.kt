@@ -300,6 +300,15 @@ fun ManagerDashboardScreen(
                     )
                 }
 
+                if ((selectedTab == 0 || selectedTab == 2) && summary.isNotEmpty() && summaryError != null) {
+                    Box(Modifier.padding(start = horizontal, end = horizontal, bottom = 8.dp)) {
+                        StockErrorCard(
+                            message = "به‌روزرسانی موجودی ناموفق بود. آخرین اطلاعات دریافتی را می‌بینید.",
+                            onRetry = onRefresh,
+                        )
+                    }
+                }
+
                 when (selectedTab) {
                     0 -> StockHealthTab(
                         branchId = activeBranchId,

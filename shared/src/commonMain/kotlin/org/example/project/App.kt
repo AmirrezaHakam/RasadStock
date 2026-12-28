@@ -63,9 +63,9 @@ fun App(
         CompositionLocalProvider(LocalIsDemoMode provides state.isDemoMode) {
         when (val auth = state.auth) {
             AuthState.Loading -> RasadLaunchLoader(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
-            AuthState.LoggedOut, AuthState.SigningIn -> {
+            AuthState.LoggedOut, AuthState.SigningIn, AuthState.SigningOut -> {
                 LoginScreen(
-                    isLoading = auth == AuthState.SigningIn,
+                    isLoading = auth != AuthState.LoggedOut,
                     errorMessage = state.errorMessage,
                     onSignIn = viewModel::signIn,
                 )

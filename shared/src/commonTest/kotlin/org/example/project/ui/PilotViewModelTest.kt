@@ -1,6 +1,11 @@
 package org.example.project.ui
 
 import io.github.jan.supabase.exceptions.HttpRequestException
+import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.minimalSettings
+import io.github.jan.supabase.auth.user.UserSession as AuthSession
+import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -28,11 +33,13 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import org.example.project.data.FakeInventoryRepository
 import org.example.project.data.InventoryRepository
+import org.example.project.data.SupabaseInventoryRepository
 import org.example.project.data.UncertainFinalization
 import org.example.project.data.voucherDiagnostic
 import org.example.project.domain.model.ActiveShiftContext
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ShiftSlot
+import org.example.project.domain.model.ShiftSupervisor
 import org.example.project.domain.model.ShiftVoucher
 import org.example.project.domain.model.ShiftVoucherItem
 import org.example.project.domain.model.ShiftVoucherStatus
@@ -50,10 +57,13 @@ import org.example.project.domain.model.MovementType
 import org.example.project.domain.model.StockMovementRecord
 import org.example.project.domain.model.StockStatus
 import org.example.project.domain.model.UserRole
+import org.example.project.domain.model.UserSession
 import org.example.project.platform.DraftStorage
 import org.example.project.ui.screen.filterAdminItems
 import org.example.project.ui.screen.filterManagerSummary
 import org.example.project.ui.screen.managerCategoryOptions
+import org.example.project.ui.screen.loadSupervisorDirectory
+import org.example.project.ui.screen.SupervisorDirectoryState
 import org.example.project.ui.state.AuthState
 import org.example.project.ui.state.LoginRoleMode
 import org.example.project.ui.state.PilotViewModel
@@ -545,6 +555,220 @@ class PilotViewModelTest {
         assertEquals(AuthState.LoggedOut, state.auth)
         assertEquals(false, state.isDemoMode)
         assertTrue(exitedDemo)
+    }
+
+    @Test
+    fun offlineManagerRefreshRetainsRowsUntilRetrySucceeds() = runTest {
+        val backing = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        var offline = false
+        val repo = object : InventoryRepository by backing {
+            override suspend fun getReorderSummary(): Result<List<ReorderSummaryItem>> =
+                if (offline) Result.failure(Exception("offline")) else backing.getReorderSummary()
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val rows = vm.uiState.value.manager.reorderSummary
+        assertTrue(rows.isNotEmpty())
+        offline = true
+        vm.loadManagerData()
+        advanceUntilIdle()
+        val failed = vm.uiState.value.manager
+        assertEquals(rows, failed.reorderSummary)
+        assertFalse(failed.isLoading)
+        assertTrue(assertNotNull(failed.summaryError).contains("اینترنت"))
+        offline = false
+        backing.recordManagerAdjustment("item-milk", 5.0, MovementType.RESTOCK, null).getOrThrow()
+        vm.refreshAll()
+        advanceUntilIdle()
+        val recovered = vm.uiState.value.manager
+        assertNull(recovered.summaryError)
+        assertEquals(backing.getReorderSummary().getOrThrow(), recovered.reorderSummary)
+        assertTrue(rows != recovered.reorderSummary)
+    }
+
+    private class DelayedInventory(
+        val backing: FakeInventoryRepository = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER),
+    ) : InventoryRepository by backing {
+        val release = CompletableDeferred<Unit>()
+        var delayed = false
+        var failDelayed = false
+        var waiting = 0
+
+        private suspend fun <T> hold(snapshot: Result<T>): Result<T> {
+            if (!delayed) return snapshot
+            waiting++
+            release.await()
+            return if (failDelayed) Result.failure(Exception("offline")) else snapshot
+        }
+
+        override suspend fun getCatalogWithPresets() = hold(backing.getCatalogWithPresets())
+        override suspend fun getAdminCatalog() = hold(backing.getAdminCatalog())
+        override suspend fun getReorderSummary() = hold(backing.getReorderSummary())
+    }
+
+    @Test
+    fun previousBranchCannotReplaceInventoryAfterSwitch() = runTest {
+        val repo = DelayedInventory()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.catalog.isNotEmpty())
+        repo.delayed = true
+        vm.refreshAll()
+        advanceUntilIdle()
+        assertEquals(3, repo.waiting)
+        repo.delayed = false
+        vm.switchBranch(FakeInventoryRepository.SECOND_BRANCH_ID)
+        advanceUntilIdle()
+        val switched = vm.uiState.value
+        assertEquals(FakeInventoryRepository.SECOND_BRANCH_ID, assertIs<AuthState.Authenticated>(switched.auth).session.activeBranchId)
+        assertTrue(switched.catalog.isEmpty())
+        assertTrue(switched.admin.items.isEmpty())
+        assertTrue(switched.manager.reorderSummary.isEmpty())
+        repo.release.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(switched, vm.uiState.value)
+    }
+
+    @Test
+    fun olderFailuresCannotOverwriteSuccessfulSameBranchRefresh() = runTest {
+        val repo = DelayedInventory()
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        repo.delayed = true
+        repo.failDelayed = true
+        vm.refreshAll()
+        advanceUntilIdle()
+        assertEquals(3, repo.waiting)
+        repo.delayed = false
+        vm.refreshAll()
+        advanceUntilIdle()
+        val fresh = vm.uiState.value
+        assertNull(fresh.errorMessage)
+        assertFalse(fresh.isCatalogLoading || fresh.manager.isLoading || fresh.admin.isLoading)
+        repo.release.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(fresh, vm.uiState.value)
+    }
+
+    @Test
+    fun sameAccountLoginIgnoresLoadsFromPreviousSession() = runTest {
+        val repo = DelayedInventory()
+        repo.backing.signIn("manager@demo.local", "pass").getOrThrow()
+        repo.delayed = true
+        repo.failDelayed = true
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        assertEquals(3, repo.waiting)
+        val oldAuth = assertIs<AuthState.Authenticated>(vm.uiState.value.auth)
+        vm.signOut()
+        advanceUntilIdle()
+        repo.delayed = false
+        vm.signIn("manager@demo.local", "pass", LoginRoleMode.MANAGER)
+        advanceUntilIdle()
+        val fresh = vm.uiState.value
+        assertEquals(oldAuth, fresh.auth)
+        assertTrue(fresh.manager.reorderSummary.isNotEmpty())
+        repo.release.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(fresh, vm.uiState.value)
+    }
+
+    @Test
+    fun signOutDuringBranchSwitchCannotRestoreAuthentication() = runTest {
+        val backing = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val release = CompletableDeferred<Unit>()
+        val repo = object : InventoryRepository by backing {
+            override suspend fun setActiveBranch(branchId: String): Result<UserSession> {
+                val response = backing.setActiveBranch(branchId)
+                release.await()
+                return response
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        vm.switchBranch(FakeInventoryRepository.SECOND_BRANCH_ID)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isBranchSwitching)
+        vm.signOut()
+        assertTrue(vm.uiState.value.catalog.isEmpty())
+        advanceUntilIdle()
+        release.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(AuthState.LoggedOut, vm.uiState.value.auth)
+        assertFalse(vm.uiState.value.isBranchSwitching)
+        assertNull(repo.cachedUserId())
+    }
+
+    @Test
+    fun supervisorDirectoryFailureDoesNotAuthorizeProfileFallback() = runTest {
+        var offline = true
+        val repo = object : InventoryRepository by FakeInventoryRepository() {
+            override suspend fun supervisors(branch: String): Result<List<ShiftSupervisor>> =
+                if (offline) Result.failure(Exception("offline")) else Result.success(emptyList())
+        }
+        val branch = FakeInventoryRepository.DEFAULT_BRANCH_ID
+        val name = "سرشیفت نمونه"
+        assertEquals(SupervisorDirectoryState.Failed, loadSupervisorDirectory(repo, branch, name))
+        offline = false
+        val recovered = assertIs<SupervisorDirectoryState.Ready>(loadSupervisorDirectory(repo, branch, name))
+        assertTrue(recovered.choices.isEmpty())
+        assertEquals(name, assertNotNull(recovered.authenticated).second)
+    }
+
+    @Test
+    fun transportFailureDuringSupabaseLogoutClearsStoredAndActiveSession() = runTest {
+        var attempted = false
+        val engine = MockEngine {
+            attempted = true
+            throw IllegalStateException("offline")
+        }
+        val client = createSupabaseClient("https://example.invalid", "test-key") {
+            httpEngine = engine
+            install(Auth) { minimalSettings(autoSaveToStorage = true) }
+        }
+        try {
+            val auth = client.auth
+            auth.importSession(AuthSession("access", "refresh", expiresIn = 3600, tokenType = "bearer"))
+            assertNotNull(auth.currentSessionOrNull())
+            assertNotNull(auth.sessionManager.loadSessionOrNull())
+            val result = SupabaseInventoryRepository(client).signOut()
+            assertTrue(attempted)
+            assertTrue(result.isFailure)
+            assertNull(auth.currentSessionOrNull())
+            assertNull(auth.sessionManager.loadSessionOrNull())
+        } finally {
+            client.close()
+            engine.close()
+        }
+    }
+
+    @Test
+    fun failedRemoteSignOutClearsLocalStateAndRejectsLateInventory() = runTest {
+        val inventory = DelayedInventory()
+        val repo = object : InventoryRepository by inventory {
+            override suspend fun signOut(): Result<Unit> {
+                inventory.backing.signOut().getOrThrow()
+                return Result.failure(Exception("offline"))
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        assertNotNull(repo.cachedUserId())
+        inventory.delayed = true
+        vm.refreshAll()
+        advanceUntilIdle()
+        assertEquals(3, inventory.waiting)
+        vm.signOut()
+        advanceUntilIdle()
+        assertNull(repo.cachedUserId())
+        val signedOut = vm.uiState.value
+        assertEquals(AuthState.LoggedOut, signedOut.auth)
+        assertTrue(signedOut.catalog.isEmpty() && signedOut.admin.items.isEmpty() && signedOut.manager.reorderSummary.isEmpty())
+        assertNull(signedOut.successMessage)
+        assertTrue(assertNotNull(signedOut.errorMessage).contains("سرور"))
+        inventory.release.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(signedOut, vm.uiState.value)
     }
 
     @Test

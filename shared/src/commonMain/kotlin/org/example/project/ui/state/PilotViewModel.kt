@@ -30,6 +30,7 @@ import kotlinx.datetime.LocalDate
 import org.example.project.config.AppBuildConfig
 import org.example.project.data.FakeInventoryRepository
 import org.example.project.data.InventoryRepository
+import org.example.project.data.LocalSignOutFailure
 import org.example.project.data.UncertainFinalization
 import org.example.project.data.RemoteFailure
 import org.example.project.data.remoteFailure
@@ -243,7 +244,10 @@ class PilotViewModel(
         scope.launch {
             repository.currentSession().onSuccess { session ->
                 if (session != null) {
-                    _uiState.update { it.copy(auth = AuthState.Authenticated(session)) }
+                    _uiState.update {
+                        if (it.auth != AuthState.Loading) return@launch
+                        it.copy(auth = AuthState.Authenticated(session))
+                    }
                     refreshAllFor(session)
                 }
             }.onFailure { restoreOfflineWorkspace() }
@@ -292,8 +296,11 @@ class PilotViewModel(
             val cachedItems = draft.items.values.map {
                 CatalogItem(it.itemId, it.itemName, "پیش‌نویس", it.baseUnit, branchId = context.branchId)
             }
-            _uiState.update { it.copy(auth = AuthState.Authenticated(session), catalog = cachedItems,
-                errorMessage = "پیش‌نویس محلی در دسترس است. برای ارسال به اینترنت وصل شوید.") }
+            _uiState.update {
+                if (it.auth != AuthState.Loading) return
+                it.copy(auth = AuthState.Authenticated(session), catalog = cachedItems,
+                    errorMessage = "پیش‌نویس محلی در دسترس است. برای ارسال به اینترنت وصل شوید.")
+            }
         }.onFailure { storageError() }
     }
 
@@ -331,6 +338,7 @@ class PilotViewModel(
     }
 
     fun signIn(email: String, password: String, mode: LoginRoleMode = LoginRoleMode.SUPERVISOR) {
+        if (_uiState.value.auth == AuthState.SigningOut) return
         if (email.isBlank() || password.isBlank()) {
             _uiState.update { it.copy(errorMessage = "ایمیل و رمز عبور را وارد کنید.") }
             return
@@ -357,12 +365,13 @@ class PilotViewModel(
             result.fold(
                 onSuccess = { session ->
                     if (mode == LoginRoleMode.MANAGER && !session.isAdmin) {
-                        repository.signOut()
+                        val warning = signOutWarning()
+                        val denied = "این حساب دسترسی مدیریت ندارد؛ لطفاً از بخش ورود سرشیفت وارد شوید."
                         _uiState.update {
                             it.copy(
                                 auth = AuthState.LoggedOut,
                                 openInDispatchMode = false,
-                                errorMessage = "این حساب دسترسی مدیریت ندارد؛ لطفاً از بخش ورود سرشیفت وارد شوید.",
+                                errorMessage = if (warning == null) denied else "$denied $warning",
                             )
                         }
                         return@fold
@@ -446,13 +455,30 @@ class PilotViewModel(
         }
     }
 
+    private suspend fun signOutWarning(): String? {
+        val failure = runCatching { repository.signOut().getOrThrow() }.exceptionOrNull() ?: return null
+        return if (failure is LocalSignOutFailure) {
+            "پاک شدن اطلاعات ورود از دستگاه تأیید نشد. پیش از واگذاری دستگاه با پشتیبانی تماس بگیرید."
+        } else {
+            "از این دستگاه خارج شدید، اما خروج از سرور تأیید نشد."
+        }
+    }
+
     fun signOut() {
+        _uiState.update {
+            if (it.auth !is AuthState.Authenticated) return
+            PilotUiState(auth = AuthState.SigningOut)
+        }
+        interrupted = null
+        records = null
+        requestId = null
         scope.launch {
-            repository.signOut()
-            interrupted = null
-            records = null
-            requestId = null
-            _uiState.update { PilotUiState(successMessage = "با موفقیت خارج شدید.", isDemoMode = false) }
+            val warning = signOutWarning()
+            _uiState.value = PilotUiState(
+                auth = AuthState.LoggedOut,
+                successMessage = if (warning == null) "با موفقیت خارج شدید." else null,
+                errorMessage = warning,
+            )
             onExitDemoMode?.invoke()
         }
     }
@@ -480,8 +506,8 @@ class PilotViewModel(
     }
 
     fun switchBranch(branchId: String) {
-        val session = (_uiState.value.auth as? AuthState.Authenticated)?.session ?: return
         val state = _uiState.value
+        val session = (state.auth as? AuthState.Authenticated)?.session ?: return
         if (session.activeBranchId == branchId || state.isBranchSwitching || state.manager.isAdjusting ||
             state.admin.bulkStock.isPreviewing) return
         if (!session.canAccessBranch(branchId)) {
@@ -489,6 +515,7 @@ class PilotViewModel(
             return
         }
         _uiState.update {
+            if (it.auth !== state.auth || it.isBranchSwitching) return
             it.copy(
                 isBranchSwitching = true,
                 errorMessage = null,
@@ -499,10 +526,13 @@ class PilotViewModel(
             repository.setActiveBranch(branchId).fold(
                 onSuccess = { updated ->
                     _uiState.update {
+                        if (it.auth !== state.auth) return@launch
                         it.copy(
                             auth = AuthState.Authenticated(updated),
                             isBranchSwitching = false,
                             catalog = emptyList(),
+                            catalogError = null,
+                            isCatalogLoading = false,
                             supervisorDraft = SupervisorDraftState(),
                             shiftVoucher = ShiftVoucherUiState(),
                             manager = managerState(updated),
@@ -513,6 +543,7 @@ class PilotViewModel(
                 },
                 onFailure = { error ->
                     _uiState.update {
+                        if (it.auth !== state.auth) return@launch
                         it.copy(
                             isBranchSwitching = false,
                             errorMessage = error.userMessage("تغییر شعبه ناموفق بود."),
@@ -523,26 +554,43 @@ class PilotViewModel(
         }
     }
 
-    fun loadCatalog() {
-        _uiState.update { it.copy(isCatalogLoading = true, catalogError = null) }
-        scope.launch {
-            repository.getCatalogWithPresets().fold(
-                onSuccess = { items ->
-                    _uiState.update { it.copy(catalog = items, isCatalogLoading = false, catalogError = null) }
-                },
-                onFailure = { error ->
-                    val message = error.userMessage("بارگذاری فهرست کالا ناموفق بود.")
-                    _uiState.update {
-                        it.copy(
-                            isCatalogLoading = false,
-                            catalogError = message,
-                            // Stale data stays visible, so surface the failure in the banner instead.
-                            errorMessage = if (it.catalog.isEmpty()) it.errorMessage else message,
-                        )
-                    }
-                },
-            )
+    // Reserve each generation in the same state update that starts loading. A new
+    // login can have identical session values, so also check the auth instance.
+    private fun <T> loadInventory(
+        generation: (PilotUiState) -> Long,
+        begin: (PilotUiState) -> PilotUiState?,
+        fetch: suspend () -> Result<T>,
+        finish: (PilotUiState, Result<T>) -> PilotUiState,
+    ) {
+        val owner = _uiState.value.auth as? AuthState.Authenticated ?: return
+        val branch = owner.session.activeBranchId
+        val started = _uiState.updateAndGet {
+            if (it.auth !== owner || it.isBranchSwitching) return
+            begin(it) ?: return
         }
+        val request = generation(started)
+        scope.launch {
+            val result = fetch()
+            _uiState.update { state ->
+                val current = state.auth as? AuthState.Authenticated ?: return@update state
+                if (current !== owner || current.session.activeBranchId != branch || generation(state) != request) state
+                else finish(state, result)
+            }
+        }
+    }
+
+    fun loadCatalog() = loadInventory(
+        generation = PilotUiState::catalogGeneration,
+        begin = { it.copy(catalogGeneration = it.catalogGeneration + 1, isCatalogLoading = true, catalogError = null) },
+        fetch = repository::getCatalogWithPresets,
+    ) { state, result ->
+        val error = result.exceptionOrNull()?.userMessage("بارگذاری فهرست کالا ناموفق بود.")
+        state.copy(
+            catalog = result.getOrElse { state.catalog },
+            isCatalogLoading = false,
+            catalogError = error,
+            errorMessage = if (error != null && state.catalog.isNotEmpty()) error else state.errorMessage,
+        )
     }
 
     fun setShiftLabel(label: String) {
@@ -964,23 +1012,21 @@ class PilotViewModel(
         }
     }
 
-    fun loadManagerData() {
-        if (_uiState.value.manager.isAdjusting) return
-        _uiState.update { it.copy(manager = it.manager.copy(isLoading = true, summaryError = null)) }
-        scope.launch {
-            val summaryResult = repository.getReorderSummary()
-            _uiState.update { state ->
-                val summary = summaryResult.getOrElse { emptyList() }
-                val error = summaryResult.exceptionOrNull()?.userMessage("دریافت موجودی انبار ناموفق بود.")
-                state.copy(
-                    manager = state.manager.copy(
-                        reorderSummary = summary,
-                        isLoading = false,
-                        summaryError = error,
-                    ),
-                )
-            }
-        }
+    fun loadManagerData() = loadInventory(
+        generation = PilotUiState::summaryGeneration,
+        begin = {
+            if (it.manager.isAdjusting) null else it.copy(
+                summaryGeneration = it.summaryGeneration + 1,
+                manager = it.manager.copy(isLoading = true, summaryError = null),
+            )
+        },
+        fetch = repository::getReorderSummary,
+    ) { state, result ->
+        state.copy(manager = state.manager.copy(
+            reorderSummary = result.getOrElse { state.manager.reorderSummary },
+            isLoading = false,
+            summaryError = result.exceptionOrNull()?.userMessage("دریافت موجودی انبار ناموفق بود."),
+        ))
     }
 
     fun setManagerStatusFilter(filter: StockStatusFilter) {
@@ -1158,12 +1204,14 @@ class PilotViewModel(
             val result = runCatching { commit(session) }
             val refreshed = if (result.isSuccess) repository.getReorderSummary() else null
             _uiState.update { current ->
-                if ((current.auth as? AuthState.Authenticated)?.session != session) current
+                if (current.auth !== state.auth) current
                 else current.copy(
                     manager = current.manager.copy(
                         isAdjusting = false,
                         pendingAdjustment = pendingAdjustments.value[session.adjustmentKey()],
                         reorderSummary = refreshed?.getOrNull() ?: current.manager.reorderSummary,
+                        summaryError = if (refreshed == null) current.manager.summaryError
+                            else refreshed.exceptionOrNull()?.userMessage("دریافت موجودی انبار ناموفق بود."),
                     ),
                     admin = if (resetBulk && result.isSuccess) {
                         current.admin.copy(bulkStock = BulkStockState(type = current.admin.bulkStock.type))
@@ -1179,27 +1227,20 @@ class PilotViewModel(
         }
     }
 
-    fun loadAdminCatalog() {
-        val session = (_uiState.value.auth as? AuthState.Authenticated)?.session ?: return
-        if (!session.isAdmin) return
-        _uiState.update { it.copy(admin = it.admin.copy(isLoading = true)) }
-        scope.launch {
-            repository.getAdminCatalog().fold(
-                onSuccess = { items ->
-                    _uiState.update {
-                        it.copy(admin = it.admin.copy(items = items, isLoading = false))
-                    }
-                },
-                onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            admin = it.admin.copy(isLoading = false),
-                            errorMessage = error.userMessage("بارگذاری فهرست مدیریتی ناموفق بود."),
-                        )
-                    }
-                },
+    fun loadAdminCatalog() = loadInventory(
+        generation = PilotUiState::adminCatalogGeneration,
+        begin = {
+            if ((it.auth as? AuthState.Authenticated)?.session?.isAdmin != true) null else it.copy(
+                adminCatalogGeneration = it.adminCatalogGeneration + 1,
+                admin = it.admin.copy(isLoading = true),
             )
-        }
+        },
+        fetch = repository::getAdminCatalog,
+    ) { state, result ->
+        state.copy(
+            admin = state.admin.copy(items = result.getOrElse { state.admin.items }, isLoading = false),
+            errorMessage = result.exceptionOrNull()?.userMessage("بارگذاری فهرست مدیریتی ناموفق بود.") ?: state.errorMessage,
+        )
     }
 
     fun beginCreateCatalogItem() {

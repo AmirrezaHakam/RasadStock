@@ -11,6 +11,8 @@ import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.flow
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.postgrest
@@ -79,9 +81,21 @@ class SupabaseInventoryRepository(
 
     override suspend fun signOut(): Result<Unit> = runCatching {
         explicitSignOut = true
-        client.auth.signOut()
         activeBranchId = null
-    }.onFailure { explicitSignOut = false }
+        try {
+            client.auth.signOut()
+        } catch (remote: Throwable) {
+            // Auth 3.9 clears on success but transport failures can skip SDK cleanup.
+            withContext(NonCancellable) {
+                try {
+                    client.auth.clearSession()
+                } catch (local: Throwable) {
+                    throw LocalSignOutFailure(local)
+                }
+            }
+            throw remote
+        }
+    }
 
     override suspend fun updatePassword(newPassword: String): Result<Unit> {
         return try {
@@ -108,11 +122,13 @@ class SupabaseInventoryRepository(
 
     override suspend fun cachedUserId(): String? {
         client.auth.awaitInitialization()
+        if (explicitSignOut) return null
         return client.auth.currentUserOrNull()?.id
     }
 
     override suspend fun currentSession(): Result<UserSession?> = runCatching {
         client.auth.awaitInitialization()
+        if (explicitSignOut) return@runCatching null
         check(client.auth.sessionStatus.value !is SessionStatus.RefreshFailure) {
             "تمدید نشست در حال انجام است. پس از برقراری ارتباط دوباره تلاش کنید."
         }
@@ -579,6 +595,7 @@ class SupabaseInventoryRepository(
         ).filterNotNull().firstOrNull { it in allowedBranchIds }
             ?: branches.firstOrNull()?.id
 
+        if (explicitSignOut || client.auth.currentUserOrNull()?.id != user.id) return null
         activeBranchId = resolvedBranchId
         return UserSession(
             profile = profile,
