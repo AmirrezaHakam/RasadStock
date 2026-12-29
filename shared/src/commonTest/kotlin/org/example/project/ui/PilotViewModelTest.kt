@@ -41,6 +41,8 @@ import org.example.project.data.SupabaseInventoryRepository
 import org.example.project.data.UncertainFinalization
 import org.example.project.data.voucherDiagnostic
 import org.example.project.domain.model.ActiveShiftContext
+import org.example.project.domain.model.CatalogImportRow
+import org.example.project.domain.model.CatalogItemDraft
 import org.example.project.domain.model.DispatchDraftLine
 import org.example.project.domain.model.ShiftSlot
 import org.example.project.domain.model.ShiftList
@@ -69,6 +71,7 @@ import org.example.project.ui.screen.filterManagerSummary
 import org.example.project.ui.screen.managerCategoryOptions
 import org.example.project.ui.screen.loadSupervisorDirectory
 import org.example.project.ui.screen.SupervisorDirectoryState
+import org.example.project.ui.screen.withOrderOverride
 import org.example.project.ui.state.AuthState
 import org.example.project.ui.state.LoginRoleMode
 import org.example.project.ui.state.PilotViewModel
@@ -78,6 +81,227 @@ import org.example.project.ui.state.userMessage
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PilotViewModelTest {
+
+    @Test
+    fun orderOverrideUsesLocalizedQuantityWithoutMutatingSuggestion() = runTest {
+        val repo = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val item = repo.getReorderSummary().getOrThrow().first().copy(suggestedBiweeklyOrder = 5.0)
+        assertEquals(item.copy(suggestedBiweeklyOrder = 12.0), item.withOrderOverride("۱۲"))
+        assertEquals(5.0, item.withOrderOverride("").suggestedBiweeklyOrder)
+        assertEquals(5.0, item.withOrderOverride("-1").suggestedBiweeklyOrder)
+    }
+
+    @Test
+    fun catalogImportDoubleTapCommitsOnePreviewOnce() = runTest {
+        val backing = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val repo = object : InventoryRepository by backing {
+            override suspend fun importCatalogItems(rows: List<CatalogImportRow>): Result<Int> {
+                calls++
+                release.await()
+                return backing.importCatalogItems(rows)
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        vm.setCatalogImportText("sku,name,unit\nTEST-1,شیر نمونه,عدد")
+        vm.parseCatalogImportPreview()
+        advanceUntilIdle()
+        val preview = assertNotNull(vm.uiState.value.admin.preview)
+        assertTrue(preview.canCommit)
+        vm.commitCatalogImport()
+        assertTrue(vm.uiState.value.admin.isCommitting)
+        vm.commitCatalogImport()
+        vm.setCatalogImportText("")
+        vm.parseCatalogImportPreview()
+        advanceUntilIdle()
+        assertEquals(1, calls)
+        assertEquals(preview, vm.uiState.value.admin.preview)
+        release.complete(Unit)
+        advanceUntilIdle()
+        val admin = vm.uiState.value.admin
+        assertFalse(admin.isCommitting)
+        assertNull(admin.preview)
+        assertEquals(1, admin.lastCommitCount)
+        assertEquals(1, admin.items.count { it.sku == "TEST-1" })
+    }
+
+    @Test
+    fun supervisorDoubleTapsShareGuardAndFailureAllowsRetry() = runTest {
+        val backing = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val calls = mutableListOf<String>()
+        val repo = object : InventoryRepository by backing {
+            override suspend fun addSupervisor(branch: String, name: String): Result<Unit> {
+                calls += name
+                return if (calls.size == 1) Result.failure(Exception("timeout")) else Result.success(Unit)
+            }
+
+            override suspend fun deactivateSupervisor(branch: String, id: String): Result<Unit> {
+                calls += id
+                return Result.success(Unit)
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        val branch = assertNotNull(assertIs<AuthState.Authenticated>(vm.uiState.value.auth).session.activeBranchId)
+        fun mutations() = vm.uiState.value.admin.supervisors
+        vm.addSupervisor(branch, "سارا")
+        assertTrue(mutations().busy)
+        vm.addSupervisor(branch, "سارا")
+        vm.deactivateSupervisor(branch, "other")
+        advanceUntilIdle()
+        assertEquals(listOf("سارا"), calls)
+        assertFalse(mutations().busy)
+        assertNotNull(mutations().error)
+        assertEquals(0L, mutations().revision)
+        vm.addSupervisor(branch, "سارا")
+        advanceUntilIdle()
+        assertNull(mutations().error)
+        assertEquals(1L, mutations().lastAddition)
+        vm.deactivateSupervisor(branch, "person")
+        vm.deactivateSupervisor(branch, "person")
+        advanceUntilIdle()
+        assertEquals(listOf("سارا", "سارا", "person"), calls)
+        assertEquals(2L, mutations().revision)
+        assertEquals(1L, mutations().lastAddition)
+        assertFalse(mutations().busy)
+    }
+
+    @Test
+    fun failedAdjustmentKeepsDialogAndFrozenPayloadUntilRetrySucceeds() = runTest {
+        val backing = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        val attempts = mutableListOf<StockAdjustment>()
+        val repo = object : InventoryRepository by backing {
+            override suspend fun recordManagerAdjustments(
+                branchId: String, type: MovementType, adjustments: List<StockAdjustment>,
+            ): Result<Unit> {
+                attempts += adjustments.single()
+                return if (attempts.size == 1) Result.failure(Exception("timeout"))
+                else backing.recordManagerAdjustments(branchId, type, adjustments)
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        fun manager() = vm.uiState.value.manager
+        val item = manager().reorderSummary.first { it.itemId == "item-milk" }
+        vm.beginAdjustment(item)
+        vm.submitAdjustment(item.itemId, "۱۰", MovementType.RESTOCK, "خرید")
+        vm.dismissAdjustment()
+        assertEquals(item, manager().adjustmentTarget)
+        advanceUntilIdle()
+        vm.clearMessages()
+        vm.dismissAdjustment()
+        assertEquals(item, manager().adjustmentTarget)
+        assertNotNull(manager().adjustmentError)
+        val pending = assertNotNull(manager().pendingAdjustment)
+        assertEquals(10.0, pending.quantity)
+        assertEquals("خرید", pending.movement.note)
+        assertEquals(attempts.single(), pending.movement)
+        vm.retryAdjustment(pending)
+        assertNull(manager().adjustmentError)
+        assertEquals(item, manager().adjustmentTarget)
+        advanceUntilIdle()
+        assertEquals(listOf(pending.movement, pending.movement), attempts)
+        assertNull(manager().adjustmentTarget)
+        assertNull(manager().pendingAdjustment)
+        assertNull(manager().adjustmentError)
+    }
+
+    @Test
+    fun adminCatalogLoadFailureSurvivesDismissalUntilSuccessfulRetry() = runTest {
+        val backing = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        var offline = true
+        val repo = object : InventoryRepository by backing {
+            override suspend fun getAdminCatalog(): Result<List<CatalogItem>> =
+                if (offline) Result.failure(Exception("timeout")) else backing.getAdminCatalog()
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        fun admin() = vm.uiState.value.admin
+        val error = assertNotNull(admin().loadError)
+        assertFalse(admin().isLoading)
+        assertTrue(admin().items.isEmpty())
+        vm.clearMessages()
+        assertEquals(error, admin().loadError)
+        offline = false
+        vm.loadAdminCatalog()
+        assertTrue(admin().isLoading)
+        advanceUntilIdle()
+        assertNull(admin().loadError)
+        val cached = admin().items
+        assertTrue(cached.isNotEmpty())
+        offline = true
+        vm.loadAdminCatalog()
+        advanceUntilIdle()
+        assertEquals(cached, admin().items)
+        assertEquals(error, vm.uiState.value.catalogError)
+        vm.clearMessages()
+        assertNull(vm.uiState.value.catalogError)
+        assertEquals(error, admin().loadError)
+    }
+
+    @Test
+    fun catalogEditorReportsEachFieldAndKeepsDraftOnSaveFailure() = runTest {
+        val backing = FakeInventoryRepository(initialUser = FakeInventoryRepository.DEFAULT_MANAGER)
+        var attempts = 0
+        val repo = object : InventoryRepository by backing {
+            override suspend fun saveCatalogItem(draft: CatalogItemDraft): Result<CatalogItem> {
+                attempts++
+                return if (attempts == 1) Result.failure(Exception("timeout")) else backing.saveCatalogItem(draft)
+            }
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        fun editor() = assertNotNull(vm.uiState.value.admin.editor)
+        vm.beginCreateCatalogItem()
+        vm.setEditorMinStock("-1")
+        vm.saveCatalogEditor()
+        assertNotNull(editor().skuError)
+        assertNotNull(editor().nameError)
+        assertNotNull(editor().unitError)
+        assertNotNull(editor().minStockError)
+        vm.setEditorSku("TEST-2")
+        assertNull(editor().skuError)
+        assertNotNull(editor().nameError)
+        vm.setEditorName("شیر نمونه")
+        vm.setEditorUnit("عدد")
+        vm.setEditorMinStock("۲")
+        val draft = editor()
+        vm.saveCatalogEditor()
+        vm.setEditorName("تغییر هنگام ذخیره")
+        vm.cancelCatalogEditor()
+        assertTrue(editor().isSaving)
+        advanceUntilIdle()
+        assertEquals(1, attempts)
+        assertNotNull(editor().saveError)
+        assertEquals(draft, editor().copy(saveError = null))
+        vm.saveCatalogEditor()
+        advanceUntilIdle()
+        assertEquals(2, attempts)
+        assertNull(vm.uiState.value.admin.editor)
+    }
+
+    @Test
+    fun identicalLoginFailureReappearsAfterDismissingPreviousAttempt() = runTest {
+        val repo = object : InventoryRepository by FakeInventoryRepository(initialUser = null) {
+            override suspend fun signIn(email: String, password: String): Result<UserSession> =
+                Result.failure(Exception("invalid_credentials"))
+        }
+        val vm = PilotViewModel(repo, this)
+        advanceUntilIdle()
+        vm.signIn("user@example.com", "wrong")
+        advanceUntilIdle()
+        val first = assertNotNull(vm.uiState.value.errorMessage)
+        assertEquals("ایمیل یا رمز عبور نادرست است.", first)
+        vm.clearMessages()
+        assertNull(vm.uiState.value.errorMessage)
+        vm.signIn("user@example.com", "wrong")
+        assertEquals(AuthState.SigningIn, vm.uiState.value.auth)
+        advanceUntilIdle()
+        assertEquals(AuthState.LoggedOut, vm.uiState.value.auth)
+        assertEquals(first, vm.uiState.value.errorMessage)
+    }
 
     @Test
     fun adminSearchMatchesNamesAndCategoriesWithoutChangingItems() {

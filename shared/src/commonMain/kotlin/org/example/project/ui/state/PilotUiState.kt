@@ -73,6 +73,8 @@ data class ManagerDashboardState(
     val orderQuantityOverrides: Map<String, String> = emptyMap(),
     val isLoading: Boolean = false,
     val isAdjusting: Boolean = false,
+    val adjustmentTarget: ReorderSummaryItem? = null,
+    val adjustmentError: String? = null,
     val pendingAdjustment: PendingAdjustment? = null,
     val summaryError: String? = null,
     val isUpdatingPassword: Boolean = false,
@@ -88,6 +90,11 @@ data class CatalogEditorState(
     val category: String = DEFAULT_CATEGORY,
     val isActive: Boolean = true,
     val isSaving: Boolean = false,
+    val skuError: String? = null,
+    val nameError: String? = null,
+    val unitError: String? = null,
+    val minStockError: String? = null,
+    val saveError: String? = null,
     val presets: List<UnitPreset> = emptyList(),
     val editingPresetId: String? = null,
     val presetLabel: String = "",
@@ -111,7 +118,16 @@ data class BulkStockState(
     val isPreviewing: Boolean = false,
 )
 
+data class SupervisorMutationState(
+    val busy: Boolean = false,
+    val error: String? = null,
+    val revision: Long = 0,
+    val lastAddition: Long = 0,
+)
+
 data class AdminInventoryState(
+    val supervisors: SupervisorMutationState = SupervisorMutationState(),
+    val loadError: String? = null,
     val bulkStock: BulkStockState = BulkStockState(),
     val items: List<CatalogItem> = emptyList(),
     val isLoading: Boolean = false,
@@ -125,6 +141,7 @@ data class AdminInventoryState(
 )
 
 data class AdminInventoryActions(
+    val onRetryLoad: () -> Unit,
     val onCreateItem: () -> Unit,
     val onEditItem: (CatalogItem) -> Unit,
     val onToggleItemActive: (CatalogItem) -> Unit,

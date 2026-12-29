@@ -58,11 +58,11 @@ fun LoginScreen(
     isLoading: Boolean,
     errorMessage: String?,
     onSignIn: (email: String, password: String, mode: LoginRoleMode) -> Unit,
+    onDismissError: () -> Unit,
 ) {
     var selectedMode by rememberSaveable { mutableStateOf(LoginRoleMode.SUPERVISOR) }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var dismissedError by rememberSaveable { mutableStateOf<String?>(null) }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -101,15 +101,15 @@ fun LoginScreen(
                         label = { it.label },
                         onSelect = {
                             selectedMode = it
-                            dismissedError = errorMessage
+                            onDismissError()
                         },
                         enabled = !isLoading,
                     )
 
-                    if (errorMessage != null && dismissedError != errorMessage) {
+                    if (errorMessage != null) {
                         LoginErrorBanner(
                             message = errorMessage,
-                            onDismiss = { dismissedError = errorMessage },
+                            onDismiss = onDismissError,
                         )
                     }
 

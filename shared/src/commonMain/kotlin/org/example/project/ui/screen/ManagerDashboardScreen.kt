@@ -65,6 +65,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -197,6 +202,10 @@ fun ManagerDashboardScreen(
     onOrderOverrideReset: (String) -> Unit,
     onSubmitAdjustment: (itemId: String, rawDelta: String, type: MovementType, note: String?) -> Unit,
     pendingAdjustment: PendingAdjustment?,
+    adjustmentTarget: ReorderSummaryItem?,
+    adjustmentError: String?,
+    onBeginAdjustment: (ReorderSummaryItem) -> Unit,
+    onDismissAdjustment: () -> Unit,
     onRetryAdjustment: (PendingAdjustment) -> Unit,
     onAbandonAdjustment: (PendingAdjustment) -> Unit,
     onClearMessages: () -> Unit,
@@ -209,7 +218,21 @@ fun ManagerDashboardScreen(
     itemAliases: Map<String, List<String>> = emptyMap(),
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(0) }
-    if (pendingAdjustment != null && !isAdjusting) {
+    if (adjustmentTarget != null) {
+        AdjustmentDialog(
+            item = adjustmentTarget,
+            isSubmitting = isAdjusting || isBranchSwitching || isLoading,
+            pending = pendingAdjustment,
+            error = adjustmentError,
+            onDismiss = {
+                if (pendingAdjustment == null) onDismissAdjustment() else onAbandonAdjustment(pendingAdjustment)
+            },
+            onSubmit = { quantity, type, note ->
+                if (pendingAdjustment == null) onSubmitAdjustment(adjustmentTarget.itemId, quantity, type, note)
+                else onRetryAdjustment(pendingAdjustment)
+            },
+        )
+    } else if (pendingAdjustment != null && !isAdjusting) {
         val item = summary.firstOrNull { it.itemId == pendingAdjustment.movement.itemId }
         val amount = toPersianDigits(formatQuantity(pendingAdjustment.quantity))
         AlertDialog(
@@ -279,7 +302,8 @@ fun ManagerDashboardScreen(
                 BranchSelector(
                     branches = branches,
                     activeBranchId = activeBranchId,
-                    isSwitching = isBranchSwitching || isAdjusting || admin.bulkStock.isPreviewing,
+                    isSwitching = isBranchSwitching || isAdjusting || admin.bulkStock.isPreviewing ||
+                        admin.isCommitting || admin.supervisors.busy,
                     onSelect = onBranchChange,
                     modifier = Modifier.padding(horizontal = horizontal, vertical = 4.dp),
                 )
@@ -291,7 +315,7 @@ fun ManagerDashboardScreen(
                 )
 
                 val bannerMessage = errorMessage ?: successMessage
-                if (bannerMessage != null) {
+                if (bannerMessage != null && adjustmentTarget == null) {
                     InlineFeedbackBanner(
                         message = bannerMessage,
                         isError = errorMessage != null,
@@ -318,13 +342,12 @@ fun ManagerDashboardScreen(
                         itemAliases = itemAliases,
                         statusFilter = statusFilter,
                         isLoading = isLoading,
-                        isAdjusting = isAdjusting || isBranchSwitching || isLoading,
                         isTableCompact = isTableCompact,
                         horizontal = horizontal,
                         errorMessage = summaryError,
                         onRefresh = onRefresh,
                         onFilterChange = onFilterChange,
-                        onSubmitAdjustment = onSubmitAdjustment,
+                        onAdjust = onBeginAdjustment,
                     )
 
                     1 -> shiftFeed()
@@ -339,13 +362,11 @@ fun ManagerDashboardScreen(
                         horizontal = horizontal,
                         onOrderOverrideChange = onOrderOverrideChange,
                         onOrderOverrideReset = onOrderOverrideReset,
-                        onCopy = {
-                            val rows = summaryWithOverrides(summary, orderOverrides)
+                        onCopy = { rows ->
                             clipboard.setText(AnnotatedString(buildOrderTextSummary(rows)))
                             scope.launch { snackbarHostState.showSnackbar("متن سفارش کپی شد.") }
                         },
-                        onExportCsv = {
-                            val rows = summaryWithOverrides(summary, orderOverrides)
+                        onExportCsv = { rows ->
                             scope.launch {
                                 val ok = exportCsvFile("velenjak-order.csv", buildOrderCsv(rows))
                                 snackbarHostState.showSnackbar(
@@ -870,15 +891,13 @@ private fun StockHealthTab(
     itemAliases: Map<String, List<String>>,
     statusFilter: StockStatusFilter,
     isLoading: Boolean,
-    isAdjusting: Boolean,
     isTableCompact: Boolean,
     horizontal: Dp,
     errorMessage: String?,
     onRefresh: () -> Unit,
     onFilterChange: (StockStatusFilter) -> Unit,
-    onSubmitAdjustment: (itemId: String, rawDelta: String, type: MovementType, note: String?) -> Unit,
+    onAdjust: (ReorderSummaryItem) -> Unit,
 ) {
-    var adjustmentTarget by remember { mutableStateOf<ReorderSummaryItem?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable(branchId) { mutableStateOf<String?>(null) }
     var chartItemId by rememberSaveable(branchId) { mutableStateOf<String?>(null) }
@@ -955,22 +974,7 @@ private fun StockHealthTab(
         }
 
         if (isLoading && summary.isEmpty()) {
-            items(3) {
-                RasadCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(0.55f).height(20.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) {}
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(0.85f).height(14.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) {}
-                    }
-                }
-            }
+            items(3) { InventoryRowSkeleton() }
         } else if (summary.isEmpty() && errorMessage != null) {
             item(key = "stock-error") {
                 StockErrorCard(message = errorMessage, onRetry = onRefresh)
@@ -988,7 +992,7 @@ private fun StockHealthTab(
             }
         } else if (isTableCompact) {
             items(filtered, key = { it.itemId }) { item ->
-                MobileStockCard(item, onChart = { chartItemId = item.itemId }, onAdjust = { adjustmentTarget = item })
+                MobileStockCard(item, onChart = { chartItemId = item.itemId }, onAdjust = { onAdjust(item) })
             }
         } else {
             item(key = "stock-table-header") {
@@ -1011,7 +1015,7 @@ private fun StockHealthTab(
                     StockTableRow(
                         item = item,
                         onChart = { chartItemId = item.itemId },
-                        onAdjust = { adjustmentTarget = item },
+                        onAdjust = { onAdjust(item) },
                     )
                 }
             }
@@ -1020,18 +1024,6 @@ private fun StockHealthTab(
 
     summary.firstOrNull { it.itemId == chartItemId }?.let { item ->
         ItemOutflowSheetDialog(item, loadOutflow, onClose = { chartItemId = null })
-    }
-    val target = adjustmentTarget
-    if (target != null) {
-        AdjustmentDialog(
-            item = target,
-            isSubmitting = isAdjusting,
-            onDismiss = { adjustmentTarget = null },
-            onSubmit = { rawDelta, type, note ->
-                onSubmitAdjustment(target.itemId, rawDelta, type, note)
-                adjustmentTarget = null
-            },
-        )
     }
 }
 
@@ -1141,7 +1133,35 @@ private fun SearchBox(
 }
 
 @Composable
-private fun StockErrorCard(message: String, onRetry: () -> Unit) {
+internal fun InventoryRowSkeleton() {
+    RasadCard(modifier = Modifier.fillMaxWidth().semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.55f).height(20.dp),
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {}
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.85f).height(14.dp),
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {}
+        }
+    }
+}
+
+@Composable
+internal fun InlineErrorText(message: String) {
+    Text(
+        text = message,
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+@Composable
+internal fun StockErrorCard(message: String, onRetry: () -> Unit, retryEnabled: Boolean = true) {
     val status = AppThemeTokens.statusColors
     val surfaces = AppThemeTokens.surfaceColors
     Surface(
@@ -1167,10 +1187,11 @@ private fun StockErrorCard(message: String, onRetry: () -> Unit) {
             Text(
                 text = message.ifBlank { "خطا در دریافت موجودی." },
                 style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
             )
             OutlinedButton(
                 onClick = onRetry,
+                enabled = retryEnabled,
                 shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.dp, surfaces.outline),
                 colors = ButtonDefaults.outlinedButtonColors(
@@ -1544,13 +1565,18 @@ private fun StockActions(
 private fun AdjustmentDialog(
     item: ReorderSummaryItem,
     isSubmitting: Boolean,
+    pending: PendingAdjustment?,
+    error: String?,
     onDismiss: () -> Unit,
     onSubmit: (rawDelta: String, type: MovementType, note: String?) -> Unit,
 ) {
-    var rawValue by rememberSaveable(item.itemId) { mutableStateOf("") }
-    var note by rememberSaveable(item.itemId + "_note") { mutableStateOf("") }
+    val editable = !isSubmitting && pending == null
+    var rawValue by rememberSaveable(item.itemId) {
+        mutableStateOf(pending?.quantity?.let { formatQuantity(it) }.orEmpty())
+    }
+    var note by rememberSaveable(item.itemId + "_note") { mutableStateOf(pending?.movement?.note.orEmpty()) }
     var type by rememberSaveable(item.itemId + "_type") {
-        mutableStateOf(if (item.isUncounted) MovementType.OPENING_BALANCE else MovementType.RESTOCK)
+        mutableStateOf(pending?.type ?: if (item.isUncounted) MovementType.OPENING_BALANCE else MovementType.RESTOCK)
     }
 
     val parsed = stockAdjustmentQuantity(rawValue, type)
@@ -1559,7 +1585,7 @@ private fun AdjustmentDialog(
     val surfaces = AppThemeTokens.surfaceColors
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (editable) onDismiss() },
         shape = RoundedCornerShape(16.dp),
         containerColor = surfaces.card,
         title = {
@@ -1573,13 +1599,13 @@ private fun AdjustmentDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 RasadSegmentedSelector(
                     options = listOf(MovementType.RESTOCK, MovementType.AUDIT, MovementType.OPENING_BALANCE),
                     selected = type,
                     label = { it.toPersianLabel() },
                     onSelect = { type = it },
-                    enabled = !isSubmitting,
+                    enabled = editable,
                 )
 
                 Surface(
@@ -1644,7 +1670,7 @@ private fun AdjustmentDialog(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         shape = RoundedCornerShape(12.dp),
                         colors = rasadFieldColors(),
-                        enabled = !isSubmitting,
+                        enabled = editable,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1657,15 +1683,24 @@ private fun AdjustmentDialog(
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = rasadFieldColors(),
-                    enabled = !isSubmitting,
+                    enabled = editable,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (error != null) {
+                    InlineErrorText(error)
+                    if (pending != null) {
+                        Text(
+                            "تلاش دوباره با همان شناسه انجام می‌شود. انصراف، تغییر ثبت‌شده در سرور را برنمی‌گرداند.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = { onSubmit(rawValue, type, note.ifBlank { null }) },
-                enabled = !isSubmitting && parsed != null,
+                enabled = !isSubmitting && (pending != null || parsed != null),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.heightIn(min = 44.dp),
             ) {
@@ -1677,7 +1712,7 @@ private fun AdjustmentDialog(
                     )
                     Spacer(Modifier.width(8.dp))
                 }
-                Text("ثبت")
+                Text(if (pending == null) "ثبت" else "تلاش دوباره")
             }
         },
         dismissButton = {
@@ -1692,7 +1727,7 @@ private fun AdjustmentDialog(
                 ),
                 modifier = Modifier.heightIn(min = 44.dp),
             ) {
-                Text("انصراف")
+                Text(if (pending == null) "انصراف" else "انصراف از پیگیری")
             }
         },
     )
@@ -1714,10 +1749,15 @@ private fun OrderTab(
     horizontal: Dp,
     onOrderOverrideChange: (String, String) -> Unit,
     onOrderOverrideReset: (String) -> Unit,
-    onCopy: () -> Unit,
-    onExportCsv: () -> Unit,
+    onCopy: (List<ReorderSummaryItem>) -> Unit,
+    onExportCsv: (List<ReorderSummaryItem>) -> Unit,
 ) {
-    val rows = remember(summary, orderOverrides) { summaryWithOverrides(summary, orderOverrides) }
+    val rows = remember(summary) {
+        summary.sortedWith(
+            compareBy<ReorderSummaryItem> { if (it.isUncounted) 3 else statusRank(it.stockStatus) }.thenBy { it.name },
+        )
+    }
+    fun exportRows() = rows.map { it.withOrderOverride(orderOverrides[it.itemId].orEmpty()) }
     val needsRestock = remember(rows) { rows.count { !it.isUncounted && it.stockStatus != StockStatus.HEALTHY } }
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
@@ -1749,7 +1789,11 @@ private fun OrderTab(
                         contentColor = statusColors.lowContent,
                     ) {
                         Text(
-                            text = "${toPersianDigits(needsRestock.toString())} قلم نیازمند تأمین",
+                            text = when {
+                                rows.isEmpty() && isLoading -> "در حال دریافت موجودی…"
+                                rows.isEmpty() && summaryError != null -> "موجودی نامشخص"
+                                else -> "${toPersianDigits(needsRestock.toString())} قلم نیازمند تأمین"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -1764,7 +1808,8 @@ private fun OrderTab(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
-                        onClick = onCopy,
+                        onClick = { onCopy(exportRows()) },
+                        enabled = rows.isNotEmpty(),
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, surfaces.outline),
                         colors = ButtonDefaults.outlinedButtonColors(
@@ -1790,7 +1835,8 @@ private fun OrderTab(
                         )
                     }
                     Button(
-                        onClick = onExportCsv,
+                        onClick = { onExportCsv(exportRows()) },
+                        enabled = rows.isNotEmpty(),
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                         modifier = Modifier
@@ -1814,7 +1860,9 @@ private fun OrderTab(
             }
         }
 
-        if (rows.isEmpty() && summaryError != null && !isLoading) {
+        if (rows.isEmpty() && isLoading) {
+            items(3) { InventoryRowSkeleton() }
+        } else if (rows.isEmpty() && summaryError != null) {
             item(key = "order-error") {
                 RasadCard(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1859,9 +1907,10 @@ private fun OrderTab(
             }
         } else if (isTableCompact) {
             items(rows, key = { it.itemId }) { item ->
+                val raw = orderOverrides[item.itemId].orEmpty()
                 MobileOrderCard(
-                    item = item,
-                    override = orderOverrides[item.itemId].orEmpty(),
+                    item = remember(item, raw) { item.withOrderOverride(raw) },
+                    override = raw,
                     onOverrideChange = { onOrderOverrideChange(item.itemId, it) },
                     onReset = { onOrderOverrideReset(item.itemId) },
                 )
@@ -1895,9 +1944,10 @@ private fun OrderTab(
                     color = colors.surface,
                     border = BorderStroke(1.dp, colors.outlineVariant),
                 ) {
+                    val raw = orderOverrides[item.itemId].orEmpty()
                     OrderTableRow(
-                        item = item,
-                        override = orderOverrides[item.itemId].orEmpty(),
+                        item = remember(item, raw) { item.withOrderOverride(raw) },
+                        override = raw,
                         onOverrideChange = { onOrderOverrideChange(item.itemId, it) },
                         onReset = { onOrderOverrideReset(item.itemId) },
                     )
@@ -2232,16 +2282,9 @@ private fun stockValueColor(item: ReorderSummaryItem): Color {
     }
 }
 
-private fun summaryWithOverrides(
-    summary: List<ReorderSummaryItem>,
-    overrides: Map<String, String>,
-): List<ReorderSummaryItem> {
-    return summary.sortedWith(
-        compareBy<ReorderSummaryItem> { if (it.isUncounted) 3 else statusRank(it.stockStatus) }.thenBy { it.name },
-    ).map { item ->
-        val parsed = parsePositiveNumber(overrides[item.itemId].orEmpty())
-        if (parsed == null) item else item.copy(suggestedBiweeklyOrder = parsed)
-    }
+internal fun ReorderSummaryItem.withOrderOverride(raw: String): ReorderSummaryItem {
+    val parsed = parsePositiveNumber(raw) ?: return this
+    return copy(suggestedBiweeklyOrder = parsed)
 }
 
 private fun stockCounts(items: List<ReorderSummaryItem>): Triple<Int, Int, Int> {

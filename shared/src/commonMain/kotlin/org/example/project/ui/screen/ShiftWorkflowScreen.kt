@@ -55,6 +55,7 @@ import org.example.project.ui.state.PilotViewModel
 import org.example.project.ui.state.HistoryFeedState
 import org.example.project.ui.state.ShiftVoucherUiState
 import org.example.project.ui.state.SupervisorDraftState
+import org.example.project.ui.state.SupervisorMutationState
 
 internal fun normalizePersianName(raw: String): String =
     raw.trim()
@@ -949,28 +950,25 @@ private fun RestoredDraftNotice(context: ActiveShiftContext, itemCount: Int, onR
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SupervisorDirectory(repository: InventoryRepository, branch: String) {
+internal fun SupervisorDirectory(
+    repository: InventoryRepository,
+    branch: String,
+    mutations: SupervisorMutationState,
+    onAdd: (String) -> Unit,
+    onDeactivate: (String) -> Unit,
+) {
     var expanded by rememberSaveable(branch) { mutableStateOf(false) }
     var names by remember(branch) { mutableStateOf<List<ShiftSupervisor>?>(null) }
-    var name by rememberSaveable(branch) { mutableStateOf("") }
+    var name by rememberSaveable(branch, mutations.lastAddition) { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf(false) }
+    val busy = mutations.busy
     var error by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
     val status = AppThemeTokens.statusColors
-    LaunchedEffect(branch, revision) {
+    LaunchedEffect(branch, revision, mutations.revision) {
         repository.supervisors(branch).onSuccess { names = it; error = null }
             .onFailure { error = "دریافت فهرست ناموفق بود." }
-    }
-    fun change(action: suspend () -> Result<Unit>) {
-        busy = true
-        error = null
-        scope.launch {
-            action().onSuccess { name = ""; revision++ }.onFailure { error = "ذخیره تغییرات ناموفق بود." }
-            busy = false
-        }
     }
 
     RasadCard(
@@ -1059,7 +1057,7 @@ internal fun SupervisorDirectory(repository: InventoryRepository, branch: String
                     )
                     TextButton(
                         enabled = !busy,
-                        onClick = { change { repository.deactivateSupervisor(branch, person.id) } },
+                        onClick = { onDeactivate(person.id) },
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
                         modifier = Modifier.heightIn(min = 44.dp),
@@ -1075,6 +1073,7 @@ internal fun SupervisorDirectory(repository: InventoryRepository, branch: String
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
+                    enabled = !busy,
                     singleLine = true,
                     label = { Text("نام سرشیفت") },
                     shape = RoundedCornerShape(12.dp),
@@ -1086,12 +1085,10 @@ internal fun SupervisorDirectory(repository: InventoryRepository, branch: String
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     modifier = Modifier.heightIn(min = 44.dp),
-                    onClick = {
-                        val value = name.trim()
-                        change { repository.addSupervisor(branch, value) }
-                    },
+                    onClick = { onAdd(name) },
                 ) { Text("افزودن", style = MaterialTheme.typography.labelMedium) }
             }
+            mutations.error?.let { InlineErrorText(it) }
             error?.let {
                 Spacer(Modifier.height(8.dp))
                 Surface(

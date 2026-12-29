@@ -308,7 +308,13 @@ class PilotViewModel(
     }
 
     fun clearMessages() {
-        _uiState.update { it.copy(errorMessage = null, successMessage = null) }
+        _uiState.update {
+            it.copy(
+                errorMessage = null,
+                successMessage = null,
+                catalogError = if (it.catalog.isEmpty()) it.catalogError else null,
+            )
+        }
     }
 
     fun enterDemoSupervisor() = enterDemoSession(UserRole.STAFF)
@@ -577,13 +583,13 @@ class PilotViewModel(
         val state = _uiState.value
         val session = (state.auth as? AuthState.Authenticated)?.session ?: return
         if (session.activeBranchId == branchId || state.isBranchSwitching || state.manager.isAdjusting ||
-            state.admin.bulkStock.isPreviewing) return
+            state.admin.bulkStock.isPreviewing || state.admin.isCommitting || state.admin.supervisors.busy) return
         if (!session.canAccessBranch(branchId)) {
             _uiState.update { it.copy(errorMessage = "دسترسی به این شعبه مجاز نیست.") }
             return
         }
         _uiState.update {
-            if (it.auth !== state.auth || it.isBranchSwitching) return
+            if (it.auth !== state.auth || it.isBranchSwitching || it.admin.isCommitting || it.admin.supervisors.busy) return
             it.copy(
                 isBranchSwitching = true,
                 errorMessage = null,
@@ -671,8 +677,9 @@ class PilotViewModel(
                 catalog = items?.filter { it.isActive } ?: state.catalog,
                 isCatalogLoading = false,
                 catalogError = error,
-                admin = if (admin) state.admin.copy(items = items ?: state.admin.items, isLoading = false) else state.admin,
-                errorMessage = if (error != null && (admin || state.catalog.isNotEmpty())) error else state.errorMessage,
+                admin = if (admin) state.admin.copy(
+                    items = items ?: state.admin.items, isLoading = false, loadError = error,
+                ) else state.admin,
             )
         }
     }
@@ -1150,6 +1157,20 @@ class PilotViewModel(
         return parsePositiveNumber(raw.orEmpty()) ?: item.suggestedBiweeklyOrder
     }
 
+    fun beginAdjustment(item: ReorderSummaryItem) {
+        _uiState.update {
+            if (it.manager.isAdjusting || it.manager.pendingAdjustment != null || it.isBranchSwitching) return
+            it.copy(manager = it.manager.copy(adjustmentTarget = item, adjustmentError = null))
+        }
+    }
+
+    fun dismissAdjustment() {
+        _uiState.update {
+            if (it.manager.isAdjusting || it.manager.pendingAdjustment != null) return
+            it.copy(manager = it.manager.copy(adjustmentTarget = null, adjustmentError = null))
+        }
+    }
+
     fun submitAdjustment(itemId: String, rawQuantity: String, type: MovementType, note: String?) {
         val quantity = stockAdjustmentQuantity(rawQuantity, type)
         if (quantity == null) {
@@ -1200,7 +1221,10 @@ class PilotViewModel(
         val session = (state.auth as? AuthState.Authenticated)?.session ?: return
         _uiState.update {
             if (it.auth != state.auth || it.manager.isAdjusting || it.manager.pendingAdjustment != pending) return
-            it.copy(manager = it.manager.copy(pendingAdjustment = null), errorMessage = null)
+            it.copy(
+                manager = it.manager.copy(pendingAdjustment = null, adjustmentTarget = null, adjustmentError = null),
+                errorMessage = null,
+            )
         }
         forgetAdjustment(session, pending)
     }
@@ -1290,16 +1314,23 @@ class PilotViewModel(
         _uiState.update {
             if (it.auth != state.auth || it.manager.pendingAdjustment != retry || it.isBranchSwitching ||
                 it.manager.isAdjusting || it.manager.isLoading || it.admin.bulkStock.isPreviewing) return
-            it.copy(manager = it.manager.copy(isAdjusting = true), errorMessage = null, successMessage = null)
+            it.copy(
+                manager = it.manager.copy(isAdjusting = true, adjustmentError = null),
+                errorMessage = null,
+                successMessage = null,
+            )
         }
         scope.launch {
             val result = runCatching { commit(session) }
+            val failure = result.exceptionOrNull()?.userMessage("ثبت تعدیل ناموفق بود.")
             val refreshed = if (result.isSuccess) repository.getReorderSummary() else null
             _uiState.update { current ->
                 if (current.auth !== state.auth) current
                 else current.copy(
                     manager = current.manager.copy(
                         isAdjusting = false,
+                        adjustmentTarget = if (result.isSuccess) null else current.manager.adjustmentTarget,
+                        adjustmentError = if (resetBulk) null else failure,
                         pendingAdjustment = pendingAdjustments.value[session.adjustmentKey()],
                         reorderSummary = refreshed?.getOrNull() ?: current.manager.reorderSummary,
                         summaryError = if (refreshed == null) current.manager.summaryError
@@ -1310,7 +1341,7 @@ class PilotViewModel(
                     } else current.admin,
                     successMessage = result.getOrNull(),
                     errorMessage = when {
-                        result.isFailure -> result.exceptionOrNull()?.userMessage("ثبت تعدیل ناموفق بود.") ?: "ثبت تعدیل ناموفق بود."
+                        failure != null -> failure
                         refreshed?.isFailure == true -> "موجودی ثبت شد، اما دریافت موجودی جدید ممکن نشد."
                         else -> null
                     },
@@ -1352,26 +1383,30 @@ class PilotViewModel(
     }
 
     fun cancelCatalogEditor() {
-        _uiState.update { it.copy(admin = it.admin.copy(editor = null)) }
+        _uiState.update {
+            if (it.admin.editor?.isBusy == true) return
+            it.copy(admin = it.admin.copy(editor = null))
+        }
     }
 
     private fun updateCatalogEditor(transform: (CatalogEditorState) -> CatalogEditorState) {
         _uiState.update { state ->
+            if (state.admin.editor?.isSaving == true) return
             state.copy(admin = state.admin.copy(editor = state.admin.editor?.let(transform)))
         }
     }
 
-    fun setEditorSku(value: String) = updateCatalogEditor { it.copy(sku = value) }
+    fun setEditorSku(value: String) = updateCatalogEditor { it.copy(sku = value, skuError = null, saveError = null) }
 
-    fun setEditorName(value: String) = updateCatalogEditor { it.copy(nameFa = value) }
+    fun setEditorName(value: String) = updateCatalogEditor { it.copy(nameFa = value, nameError = null, saveError = null) }
 
-    fun setEditorUnit(value: String) = updateCatalogEditor { it.copy(unit = value) }
+    fun setEditorUnit(value: String) = updateCatalogEditor { it.copy(unit = value, unitError = null, saveError = null) }
 
-    fun setEditorMinStock(value: String) = updateCatalogEditor { it.copy(minStock = value) }
+    fun setEditorMinStock(value: String) = updateCatalogEditor { it.copy(minStock = value, minStockError = null, saveError = null) }
 
-    fun setEditorCategory(value: String) = updateCatalogEditor { it.copy(category = value) }
+    fun setEditorCategory(value: String) = updateCatalogEditor { it.copy(category = value, saveError = null) }
 
-    fun setEditorActive(value: Boolean) = updateCatalogEditor { it.copy(isActive = value) }
+    fun setEditorActive(value: Boolean) = updateCatalogEditor { it.copy(isActive = value, saveError = null) }
 
     fun setPresetLabel(value: String) = updateCatalogEditor { it.copy(presetLabel = value, presetError = null) }
 
@@ -1486,15 +1521,20 @@ class PilotViewModel(
     }
 
     fun saveCatalogEditor() {
-        val editor = _uiState.value.admin.editor ?: return
+        val state = _uiState.value
+        val editor = state.admin.editor ?: return
         if (editor.isBusy) return
         val minStock = parseNonNegativeNumber(editor.minStock)
-        if (minStock == null) {
-            _uiState.update { it.copy(errorMessage = "حداقل موجودی معتبر نیست.") }
-            return
-        }
-        if (editor.sku.isBlank() || editor.nameFa.isBlank() || editor.unit.isBlank()) {
-            _uiState.update { it.copy(errorMessage = "کد، نام و واحد کالا الزامی است.") }
+        if (minStock == null || editor.sku.isBlank() || editor.nameFa.isBlank() || editor.unit.isBlank()) {
+            updateCatalogEditor {
+                it.copy(
+                    skuError = if (editor.sku.isBlank()) "کد کالا الزامی است." else null,
+                    nameError = if (editor.nameFa.isBlank()) "نام کالا الزامی است." else null,
+                    unitError = if (editor.unit.isBlank()) "واحد کالا الزامی است." else null,
+                    minStockError = if (minStock == null) "حداقل موجودی معتبر نیست." else null,
+                    saveError = null,
+                )
+            }
             return
         }
         val draft = CatalogItemDraft(
@@ -1506,12 +1546,16 @@ class PilotViewModel(
             category = editor.category.trim().ifBlank { CatalogEditorState.DEFAULT_CATEGORY },
             isActive = editor.isActive,
         )
-        updateCatalogEditor { it.copy(isSaving = true) }
-        _uiState.update { it.copy(errorMessage = null, successMessage = null) }
+        val saving = editor.copy(isSaving = true, saveError = null)
+        _uiState.update {
+            if (it.auth !== state.auth || it.admin.editor !== editor || it.isBranchSwitching) return
+            it.copy(admin = it.admin.copy(editor = saving), errorMessage = null, successMessage = null)
+        }
         scope.launch {
             repository.saveCatalogItem(draft).fold(
                 onSuccess = {
                     _uiState.update {
+                        if (it.auth !== state.auth || it.admin.editor !== saving) return@launch
                         it.copy(
                             admin = it.admin.copy(editor = null),
                             successMessage = if (editor.isEditing) {
@@ -1525,9 +1569,12 @@ class PilotViewModel(
                     loadManagerData()
                 },
                 onFailure = { error ->
-                    updateCatalogEditor { it.copy(isSaving = false) }
                     _uiState.update {
-                        it.copy(errorMessage = error.userMessage("ذخیره کالا ناموفق بود."))
+                        if (it.auth !== state.auth || it.admin.editor !== saving) return@launch
+                        val failed = saving.copy(
+                            isSaving = false, saveError = error.userMessage("ذخیره کالا ناموفق بود."),
+                        )
+                        it.copy(admin = it.admin.copy(editor = failed))
                     }
                 },
             )
@@ -1566,8 +1613,42 @@ class PilotViewModel(
         }
     }
 
+    fun addSupervisor(branch: String, name: String) {
+        if (name.isBlank()) return
+        changeSupervisor(branch, adding = true) { repository.addSupervisor(branch, name.trim()) }
+    }
+
+    fun deactivateSupervisor(branch: String, id: String) {
+        changeSupervisor(branch, adding = false) { repository.deactivateSupervisor(branch, id) }
+    }
+
+    private fun changeSupervisor(branch: String, adding: Boolean, action: suspend () -> Result<Unit>) {
+        val owner = _uiState.value.auth as? AuthState.Authenticated ?: return
+        if (!owner.session.isAdmin || owner.session.activeBranchId != branch) return
+        _uiState.update {
+            val supervisors = it.admin.supervisors
+            if (it.auth !== owner || it.isBranchSwitching || supervisors.busy) return
+            it.copy(admin = it.admin.copy(supervisors = supervisors.copy(busy = true, error = null)))
+        }
+        scope.launch {
+            val result = action()
+            _uiState.update {
+                if (it.auth !== owner) return@launch
+                val previous = it.admin.supervisors
+                val updated = previous.copy(
+                    busy = false,
+                    error = result.exceptionOrNull()?.userMessage("ذخیره تغییرات ناموفق بود."),
+                    revision = if (result.isSuccess) previous.revision + 1 else previous.revision,
+                    lastAddition = if (adding && result.isSuccess) previous.revision + 1 else previous.lastAddition,
+                )
+                it.copy(admin = it.admin.copy(supervisors = updated))
+            }
+        }
+    }
+
     fun setCatalogImportText(text: String) {
         _uiState.update {
+            if (it.admin.isCommitting || it.admin.isParsing) return
             it.copy(
                 admin = it.admin.copy(importText = text, preview = null, lastCommitCount = null),
                 errorMessage = null,
@@ -1583,6 +1664,7 @@ class PilotViewModel(
             return
         }
         _uiState.update {
+            if (it.auth !== state.auth || it.admin.isCommitting || it.admin.isParsing || it.admin.importText != text) return
             it.copy(
                 admin = it.admin.copy(isParsing = true, preview = null, lastCommitCount = null),
                 errorMessage = null,
@@ -1592,13 +1674,15 @@ class PilotViewModel(
         scope.launch {
             val preview = parseCatalogImport(text, state.admin.items)
             _uiState.update {
+                if (it.auth !== state.auth || !it.admin.isParsing || it.admin.importText != text) return@launch
                 it.copy(admin = it.admin.copy(preview = preview, isParsing = false))
             }
         }
     }
 
     fun commitCatalogImport() {
-        val preview = _uiState.value.admin.preview
+        val state = _uiState.value
+        val preview = state.admin.preview
         if (preview == null) {
             _uiState.update { it.copy(errorMessage = "ابتدا فایل را بررسی کنید.") }
             return
@@ -1609,6 +1693,8 @@ class PilotViewModel(
         }
         val rows = preview.validNew + preview.validUpdates
         _uiState.update {
+            if (it.auth !== state.auth || it.isBranchSwitching || it.admin.preview !== preview ||
+                it.admin.isCommitting || it.admin.isParsing) return
             it.copy(
                 admin = it.admin.copy(isCommitting = true),
                 errorMessage = null,
@@ -1619,6 +1705,7 @@ class PilotViewModel(
             repository.importCatalogItems(rows).fold(
                 onSuccess = { count ->
                     _uiState.update {
+                        if (it.auth !== state.auth) return@launch
                         it.copy(
                             admin = it.admin.copy(
                                 isCommitting = false,
@@ -1634,6 +1721,7 @@ class PilotViewModel(
                 },
                 onFailure = { error ->
                     _uiState.update {
+                        if (it.auth !== state.auth) return@launch
                         it.copy(
                             admin = it.admin.copy(isCommitting = false),
                             errorMessage = error.userMessage("ثبت فهرست کالا ناموفق بود."),

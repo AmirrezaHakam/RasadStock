@@ -133,7 +133,11 @@ internal fun AdminInventoryTab(
                             contentColor = colors.onSurfaceVariant,
                         ) {
                             Text(
-                                text = "${toPersianDigits(admin.items.size.toString())} کالا",
+                                text = when {
+                                    admin.items.isEmpty() && admin.isLoading -> "در حال دریافت…"
+                                    admin.items.isEmpty() && admin.loadError != null -> "تعداد نامشخص"
+                                    else -> "${toPersianDigits(admin.items.size.toString())} کالا"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -203,23 +207,20 @@ internal fun AdminInventoryTab(
 
         item { CatalogSearchField(searchQuery, onSearchChange) }
 
-        if (admin.isLoading && admin.items.isEmpty()) {
-            items(3) {
-                RasadCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(0.55f).height(20.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) {}
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(0.85f).height(14.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) {}
-                    }
-                }
+        if (admin.loadError != null) {
+            item(key = "catalog-load-error") {
+                StockErrorCard(
+                    message = if (admin.items.isEmpty()) admin.loadError
+                        else "به‌روزرسانی فهرست کالا ناموفق بود. آخرین اطلاعات دریافتی را می‌بینید.",
+                    onRetry = actions.onRetryLoad,
+                    retryEnabled = !admin.isLoading,
+                )
             }
+            if (admin.items.isEmpty() && !admin.isLoading) return@LazyColumn
+        }
+
+        if (admin.isLoading && admin.items.isEmpty()) {
+            items(3) { InventoryRowSkeleton() }
         } else if (searchQuery.isNotBlank() && visibleItems.isEmpty()) {
             item {
                 Column(
@@ -344,6 +345,7 @@ private fun ImportPanel(
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 value = admin.importText,
+                enabled = !admin.isParsing && !admin.isCommitting,
                 onValueChange = actions.onImportTextChange,
                 label = { Text("محتوای فایل") },
                 placeholder = { Text("sku,name,unit,min_stock,is_active,category") },
@@ -1152,8 +1154,6 @@ private fun CatalogEditorDialog(
 ) {
     val colors = MaterialTheme.colorScheme
     val surfaces = AppThemeTokens.surfaceColors
-    val status = AppThemeTokens.statusColors
-    val missingRequired = editor.sku.isBlank() || editor.nameFa.isBlank() || editor.unit.isBlank()
 
     Dialog(onDismissRequest = { if (!editor.isBusy) actions.onCancelEditor() }) {
         Surface(
@@ -1201,35 +1201,6 @@ private fun CatalogEditorDialog(
                     }
                 }
 
-                if (missingRequired) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = status.criticalContainer,
-                        contentColor = status.criticalContent,
-                        border = BorderStroke(1.dp, status.criticalBorder ?: surfaces.outline),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Warning,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "کد، نام و واحد کالا الزامی است.",
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1238,6 +1209,8 @@ private fun CatalogEditorDialog(
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         OutlinedTextField(
                             value = editor.sku,
+                            isError = editor.skuError != null,
+                            supportingText = if (editor.skuError != null) { { Text(editor.skuError) } } else null,
                             onValueChange = actions.onSkuChange,
                             label = { Text("کد کالا (SKU)") },
                             singleLine = true,
@@ -1249,6 +1222,8 @@ private fun CatalogEditorDialog(
                     }
                     OutlinedTextField(
                         value = editor.nameFa,
+                        isError = editor.nameError != null,
+                        supportingText = if (editor.nameError != null) { { Text(editor.nameError) } } else null,
                         onValueChange = actions.onNameChange,
                         label = { Text("نام کالا") },
                         singleLine = true,
@@ -1264,6 +1239,8 @@ private fun CatalogEditorDialog(
                 ) {
                     OutlinedTextField(
                         value = editor.unit,
+                        isError = editor.unitError != null,
+                        supportingText = if (editor.unitError != null) { { Text(editor.unitError) } } else null,
                         onValueChange = actions.onUnitChange,
                         label = { Text("واحد") },
                         singleLine = true,
@@ -1292,6 +1269,8 @@ private fun CatalogEditorDialog(
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         OutlinedTextField(
                             value = editor.minStock,
+                            isError = editor.minStockError != null,
+                            supportingText = if (editor.minStockError != null) { { Text(editor.minStockError) } } else null,
                             onValueChange = actions.onMinStockChange,
                             label = { Text("حداقل موجودی") },
                             suffix = {
@@ -1347,6 +1326,7 @@ private fun CatalogEditorDialog(
                         color = colors.onSurfaceVariant,
                     )
                 }
+                editor.saveError?.let { InlineErrorText(it) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

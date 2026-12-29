@@ -68,6 +68,7 @@ fun App(
                     isLoading = auth != AuthState.LoggedOut,
                     errorMessage = state.errorMessage,
                     onSignIn = viewModel::signIn,
+                    onDismissError = viewModel::clearMessages,
                 )
             }
 
@@ -106,7 +107,7 @@ fun App(
                                     draft = state.supervisorDraft,
                                     isCatalogLoading = state.isCatalogLoading,
                                     catalogError = state.catalogError,
-                                    errorMessage = state.errorMessage,
+                                    errorMessage = state.errorMessage ?: state.catalogError?.takeIf { state.catalog.isNotEmpty() },
                                     successMessage = state.successMessage,
                                     onRefresh = viewModel::refreshAll,
                                     onLogout = { if (!state.supervisorDraft.isSubmitting) viewModel.signOut() },
@@ -163,7 +164,13 @@ fun App(
                                 }
                             } },
                             supervisorDirectory = { session.activeBranchId?.let { branch ->
-                                key(branch) { SupervisorDirectory(activeRepository, branch) }
+                                key(branch) {
+                                    SupervisorDirectory(
+                                        activeRepository, branch, state.admin.supervisors,
+                                        onAdd = { viewModel.addSupervisor(branch, it) },
+                                        onDeactivate = { viewModel.deactivateSupervisor(branch, it) },
+                                    )
+                                }
                             } },
                             admin = state.admin,
                             bulkStockActions = BulkStockActions(
@@ -173,6 +180,7 @@ fun App(
                                 template = viewModel::stockCountTemplate,
                             ),
                             adminActions = AdminInventoryActions(
+                                onRetryLoad = viewModel::loadAdminCatalog,
                                 onCreateItem = viewModel::beginCreateCatalogItem,
                                 onEditItem = viewModel::beginEditCatalogItem,
                                 onToggleItemActive = viewModel::toggleCatalogItemActive,
@@ -205,6 +213,10 @@ fun App(
                             onOrderOverrideChange = viewModel::setOrderQuantityOverride,
                             onOrderOverrideReset = viewModel::resetOrderQuantityOverride,
                             onSubmitAdjustment = viewModel::submitAdjustment,
+                            adjustmentTarget = state.manager.adjustmentTarget,
+                            adjustmentError = state.manager.adjustmentError,
+                            onBeginAdjustment = viewModel::beginAdjustment,
+                            onDismissAdjustment = viewModel::dismissAdjustment,
                             pendingAdjustment = state.manager.pendingAdjustment,
                             onRetryAdjustment = viewModel::retryAdjustment,
                             onAbandonAdjustment = viewModel::abandonAdjustment,
