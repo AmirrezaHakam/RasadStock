@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  profile: quiet
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!**/*.lock"
+    - "!**/build/**"
+    - "!kotlin-js-store/**"
+    - "!.design-ref/**"
+    - "!stitch-work/**"
+    - "!teaser/**"
+  path_instructions:
+    - path: "supabase/migrations/**/*.sql"
+      instructions: >
+        Prioritize RLS policies (A01 multi-branch/role isolation and ledger protection), foreign keys,
+        uniqueness constraints, atomic shift/voucher/inventory transactions, migration safety, and rollback.
+    - path: "supabase/seeds/**/*.sql"
+      instructions: >
+        Flag destructive statements (wipe/truncate/delete without guard), hardcoded credentials, and
+        idempotency issues.
+    - path: "shared/src/**/*.kt"
+      instructions: >
+        Check KMP compatibility, inventory/ledger arithmetic and rounding edge cases, concurrency/offline
+        sync races, silent catch blocks, and spec drift against SPECS/ or AGENTS.md.
+    - path: "{androidApp,webApp}/src/**/*.kt"
+      instructions: >
+        Focus on state bugs, duplicate submission guards on stock/shift actions, loading/empty/error/offline
+        states, RTL/Persian UI edge cases, and accessibility labels. Avoid cosmetic nitpicks.
+    - path: "**/*Test*.kt"
+      instructions: >
+        Flag weakened, skipped, or deleted assertions, brittle mocks, and missing boundary/failure tests.
+chat:
+  auto_reply: true

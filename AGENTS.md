@@ -33,3 +33,11 @@ RasadStock (رصد انبار) — pilot Persian RTL inventory and shift warehou
 - `gradlew.bat :androidApp:assembleDebug`
 - `gradlew.bat :webApp:wasmJsBrowserDistribution`
 - `gradlew.bat :shared:wasmJsTest` and the Android host unit test task in `:shared`.
+
+## Tool Routing
+
+- **Context7 (MCP):** Query before writing code against fast-moving libraries (Next.js, Compose Multiplatform, Tailwind, PyTorch).
+- **Spec / Track Workflow (Conductor adaptation):** Use `spec-architect` / `spec-and-contract-first` for specs and `track-plan` / `track-status` / `track-revert` under `SPECS/<track-id>/plan.md` before multi-file implementation.
+- **Single-Task Loop Mode (Ralph Loop adaptation):** Only run inside `track-plan` when explicitly requested, one `[ ]` task per iteration, with a max-iteration cap, verification gate, and no auto-commits.
+- **CodeRabbit:** Configured via `.coderabbit.yaml` for PR-level security (OWASP Top 10:2025) and logic reviews.
+- **Mobbin:** Manual reference screenshots attached by the user when building/refactoring a screen, mapped to repo design tokens (`DESIGN.md`, `design-system-tokens`, `ui-accessibility-and-states`).
